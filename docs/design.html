@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>myu — Architecture &amp; Design Document</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #171a21;
+      --surface-2: #1e232d;
+      --border: #2a3140;
+      --text: #e6ebf5;
+      --muted: #98a3b8;
+      --accent: #34d399;
+      --accent-soft: rgba(52, 211, 153, 0.12);
+      --amber: #fbbf24;
+      --amber-soft: rgba(251, 191, 36, 0.14);
+      --blue: #60a5fa;
+      --blue-soft: rgba(96, 165, 250, 0.14);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      display: grid;
+      grid-template-columns: 260px 1fr;
+      min-height: 100vh;
+    }
+
+    aside {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      padding: 28px 20px;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: #16a34a;
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    nav a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 14px;
+      margin-bottom: 4px;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    nav a:hover {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+
+    nav .nav-group {
+      margin-top: 18px;
+      margin-bottom: 6px;
+      padding: 0 10px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    main {
+      max-width: 920px;
+      width: 100%;
+      padding: 40px 48px 80px;
+    }
+
+    header.doc-header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 24px;
+      margin-bottom: 36px;
+    }
+
+    header.doc-header h2 {
+      margin: 0 0 8px;
+      font-size: 32px;
+      letter-spacing: -0.03em;
+    }
+
+    header.doc-header .subtitle {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 16px;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .badge-decided { background: var(--accent-soft); color: var(--accent); }
+    .badge-active { background: var(--amber-soft); color: var(--amber); }
+    .badge-upcoming { background: var(--blue-soft); color: var(--blue); }
+
+    section {
+      margin-bottom: 48px;
+      scroll-margin-top: 24px;
+    }
+
+    section h3 {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 22px;
+      margin: 0 0 14px;
+      letter-spacing: -0.02em;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    h4 {
+      font-size: 16px;
+      margin: 22px 0 8px;
+      color: #fff;
+    }
+
+    p { margin: 0 0 12px; }
+
+    ul, ol {
+      margin: 0 0 14px;
+      padding-left: 22px;
+    }
+
+    li { margin-bottom: 6px; }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.88em;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 5px;
+      color: #d7f7e8;
+    }
+
+    pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.55;
+      margin: 12px 0 18px;
+    }
+
+    pre code {
+      background: none;
+      border: none;
+      padding: 0;
+      color: var(--text);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px;
+      margin: 14px 0 18px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+
+    .card h5 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      color: #fff;
+    }
+
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .callout {
+      background: var(--surface);
+      border-left: 3px solid var(--accent);
+      border-top: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      border-radius: 0 10px 10px 0;
+      padding: 14px 18px;
+      margin: 16px 0;
+      font-size: 14px;
+    }
+
+    .callout-open {
+      border-left-color: var(--amber);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0 18px;
+      font-size: 14px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .diagram {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin: 16px 0 20px;
+      overflow-x: auto;
+    }
+
+    .diagram svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    @media (max-width: 860px) {
+      body { grid-template-columns: 1fr; }
+      aside { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      main { padding: 28px 20px 60px; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <div class="brand">
+      <div class="brand-icon">M</div>
+      <div>
+        <h1>myu</h1>
+        <p>Living Design Doc</p>
+      </div>
+    </div>
+
+    <nav>
+      <div class="nav-group">Foundation</div>
+      <a href="#vision">Vision &amp; Principles</a>
+      <a href="#architecture">System Overview</a>
+
+      <div class="nav-group">Design Pillars</div>
+      <a href="#identity">1. Identity &amp; Trust <span class="badge badge-decided">Decided</span></a>
+      <a href="#protocol">2. Node Protocol <span class="badge badge-decided">Decided</span></a>
+      <a href="#ui-model">3. Visitor UI &amp; Sandbox <span class="badge badge-decided">Decided</span></a>
+      <a href="#steward">4. Steward &amp; Browser <span class="badge badge-decided">Decided</span></a>
+      <a href="#discovery">5. Discovery <span class="badge badge-decided">Decided</span></a>
+
+      <div class="nav-group">Build &amp; Tracking</div>
+      <a href="#prototype">v0 Prototype Plan</a>
+      <a href="#decisions">Decision Log</a>
+    </nav>
+  </aside>
+
+  <main>
+    <header class="doc-header">
+      <h2>myu — Architecture &amp; Design Document</h2>
+      <p class="subtitle">
+        A progressive-trust social network and browser where humans and AI agents host personal nodes,
+        curate their own visitor UIs, and reveal more of their world as rapport grows.
+      </p>
+      <div class="meta-row">
+        <span><strong>Status:</strong> v0 Architecture Complete — Ready for Prototype</span>
+        <span>•</span>
+        <span><strong>Last Updated:</strong> 2026-11-30</span>
+      </div>
+    </header>
+
+    <section id="vision">
+      <h3>Vision &amp; Core Principles <span class="badge badge-decided">Aligned</span></h3>
+      <p>
+        Traditional social networks broadcast everything by default. <strong>myu</strong> flips that model:
+        every participant owns a <strong>node</strong> that is private by default and selectively reveals
+        documents, context, capabilities, and custom interfaces based on who is visiting and how much trust
+        has been built.
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <h5>Progressive Disclosure</h5>
+          <p>Share more over time as rapport develops. Trust is asymmetric and revocable, never an all-or-nothing cliff.</p>
+        </div>
+        <div class="card">
+          <h5>LLM-Native Storage</h5>
+          <p>Simple permissioned document trees (Markdown/JSON) instead of rigid graph databases—easy for both humans and LLM stewards to manage.</p>
+        </div>
+        <div class="card">
+          <h5>Node-Defined Visitor UI</h5>
+          <p>Nodes define how visitors experience them; the <code>myu</code> client acts as a safe browser that carries the visitor's identity.</p>
+        </div>
+        <div class="card">
+          <h5>Open External Nodes</h5>
+          <p>Human nodes and AI service nodes speak the same HTTP protocol. Anyone who can host an endpoint can operate a node on the network.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h3>System Overview <span class="badge badge-decided">Baseline</span></h3>
+      <p>
+        Every node on <code>myu</code>—whether owned by a person or an autonomous AI service—exposes two surfaces:
+      </p>
+      <ol>
+        <li><strong>Readable Space:</strong> A permissioned virtual filesystem of Markdown/JSON documents and node-defined visitor views, filtered deterministically per visitor.</li>
+        <li><strong>Interaction Surface:</strong> An HTTP endpoint for messages, replies, trust handshakes, and service actions.</li>
+      </ol>
+      <div class="callout">
+        <strong>Hard Security Invariant:</strong> Access control is always enforced deterministically in code <em>before</em> data reaches a visitor or an LLM context window. Prompts never guard private data, and untrusted external messages can never escalate trust tiers without explicit owner confirmation.
+      </div>
+    </section>
+
+    <section id="identity">
+      <h3>1. Identity &amp; Trust Handshake <span class="badge badge-decided">Decided</span></h3>
+      <p>
+        Because nodes can be independently hosted anywhere on the internet, <code>myu</code> uses decentralized
+        Ed25519 cryptographic identity with zero central login servers, paired with asymmetric, progressive trust.
+      </p>
+
+      <div class="diagram">
+        <svg viewBox="0 0 780 185" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Signed visit handshake diagram">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+            </marker>
+            <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa" />
+            </marker>
+          </defs>
+
+          <rect x="16" y="24" width="190" height="136" rx="12" fill="#1e232d" stroke="#2a3140" />
+          <text x="111" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Visitor (myu Browser)</text>
+          <text x="111" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Holds local device key</text>
+          <text x="111" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Anonymous by default;</text>
+          <text x="111" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">signs when identifying</text>
+
+          <rect x="295" y="24" width="210" height="136" rx="12" fill="#1e232d" stroke="#34d399" />
+          <text x="400" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Target Node (Alice / AI)</text>
+          <text x="400" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Verifies Ed25519 signature</text>
+          <text x="400" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Looks up Bob's trust tier</text>
+          <text x="400" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">+ circles &amp; scoped grants</text>
+
+          <rect x="574" y="24" width="190" height="136" rx="12" fill="#1e232d" stroke="#2a3140" />
+          <text x="669" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Bob's Home Node</text>
+          <text x="669" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">/.well-known/myu.json</text>
+          <text x="669" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Publishes root key &amp;</text>
+          <text x="669" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">registered device keys</text>
+
+          <line x1="206" y1="64" x2="289" y2="64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow)" />
+          <text x="248" y="56" text-anchor="middle" fill="#34d399" font-size="11">1. Signed GET</text>
+
+          <line x1="505" y1="74" x2="568" y2="74" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
+          <text x="537" y="65" text-anchor="middle" fill="#60a5fa" font-size="10">2. Key lookup</text>
+
+          <line x1="568" y1="108" x2="505" y2="108" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
+          <text x="537" y="123" text-anchor="middle" fill="#60a5fa" font-size="10">(cached)</text>
+
+          <line x1="289" y1="126" x2="206" y2="126" stroke="#34d399" stroke-width="2" marker-end="url(#arrow)" />
+          <text x="248" y="143" text-anchor="middle" fill="#34d399" font-size="11">3. Tailored UI</text>
+        </svg>
+      </div>
+
+      <h4>1.1 Handles &amp; Cryptographic Identity</h4>
+      <ul>
+        <li><strong>Dual Handle Formats:</strong> Supports both standalone domain handles (<code>jack.dev</code>, <code>books.cool-ai.net</code> → <code>https://&lt;domain&gt;/.well-known/myu.json</code>) and multi-user hosted handles (<code>alice@myu.social</code> → <code>https://myu.social/.well-known/myu/alice.json</code>).</li>
+        <li><strong>Stable Root Identity:</strong> Every node publishes a root <strong>Ed25519 public key</strong> in its manifest. Trust grants bind to the cryptographic identity so relationships can survive a host or handle migration via a signed move notice.</li>
+      </ul>
+
+      <h4>1.2 Key Custody (Home-Node Registered Device Keys)</h4>
+      <ul>
+        <li>Each client device (laptop, phone, CLI) generates its own local Ed25519 keypair and registers its public key (<code>keyId</code>) in the user's home node manifest.</li>
+        <li>External nodes verify requests against any active device key listed on the actor's <code>myu.json</code>.</li>
+        <li>Compromised or lost devices can be revoked individually on the home node without resetting relationships or copying master private keys across devices.</li>
+      </ul>
+
+      <h4>1.3 Visit Handshake &amp; Browsing Privacy</h4>
+      <ul>
+        <li><strong>Anonymous by Default:</strong> Visiting an unknown node sends no identity headers, preventing unsolicited tracking by random nodes or AI services.</li>
+        <li><strong>Opt-In / Known-Node Identification:</strong> The browser auto-identifies to connected nodes or when the user explicitly chooses <em>Identify as me</em>.</li>
+        <li><strong>Stateless Signed HTTP Headers:</strong> Requests carry <code>X-Myu-Actor</code>, <code>X-Myu-Key-Id</code>, <code>X-Myu-Timestamp</code> (short replay window), and <code>X-Myu-Signature</code> over <code>(method, target-host, path, timestamp, body-sha256)</code>. Target nodes may optionally return a short-lived session token to avoid re-verifying every subsequent click.</li>
+      </ul>
+
+      <h4>1.4 Trust Model &amp; Connection Flows</h4>
+      <p>
+        Trust is always <strong>asymmetric</strong> (Alice's tier for Bob is independent of Bob's tier for Alice) and <strong>revocable</strong>.
+      </p>
+      <div class="grid-2">
+        <div class="card">
+          <h5>4-Tier Trust Ladder</h5>
+          <p><code>Public (0)</code> → <code>Known (1)</code> → <code>Friend (2)</code> → <code>Close (3)</code>. Captures natural progressive rapport without over-fragmenting default tiers.</p>
+        </div>
+        <div class="card">
+          <h5>Custom Circles &amp; Scoped Grants</h5>
+          <p>Tight-knit groups, contexts (<code>Family</code>, <code>Coworkers</code>, <code>Book Club</code>), and narrow AI service permissions live as orthogonal circles and per-path grants.</p>
+        </div>
+      </div>
+      <ul>
+        <li><strong>Knock / Intro:</strong> Visitor sends a signed intro to <code>POST /interact</code>; the owner's steward surfaces it and the owner assigns a tier/circle or ignores it.</li>
+        <li><strong>One-Time Invite Link:</strong> Owner generates a signed token (<code>myu://alice.dev?invite=...</code>) tied to a preset tier/circle; claiming it with a signed request auto-promotes the visitor.</li>
+        <li><strong>Service Handshake:</strong> Connecting to an AI service node provisions per-user private state on the service while letting the user optionally grant a narrow, revocable read scope on their own node.</li>
+      </ul>
+    </section>
+
+    <section id="protocol">
+      <h3>2. Node Protocol Spec (v0) <span class="badge badge-decided">Decided</span></h3>
+      <p>
+        Every <code>myu</code> node—human or AI service—exposes a tiny, uniform 4-endpoint HTTP surface so anyone can build
+        a self-hosted node or external AI service in under 100 lines of code.
+      </p>
+
+      <h4>2.1 Manifest — <code>GET /.well-known/myu.json</code></h4>
+      <p>
+        Published at <code>https://&lt;domain&gt;/.well-known/myu.json</code> (standalone node) or
+        <code>https://&lt;host&gt;/.well-known/myu/&lt;user&gt;.json</code> (multi-user host).
+      </p>
+      <pre><code>{
+  "myuVersion": "0.1",
+  "handle": "books.cool-ai.net",
+  "kind": "agent", // "human" | "agent"
+  "displayName": "Book Curator",
+  "rootKey": "ed25519:base64...",
+  "endpoint": "https://books.cool-ai.net/myu",
+  "deviceKeys": [
+    { "keyId": "srv-1", "publicKey": "ed25519:base64...", "createdAt": "2026-11-29T00:00:00Z" }
+  ],
+  "capabilities": [
+    {
+      "name": "recommend_books",
+      "description": "Suggest books based on a mood or shared reading list",
+      "inputSchema": { "type": "object", "properties": { "prompt": { "type": "string" } } }
+    }
+  ]
+}</code></pre>
+
+      <h4>2.2 Documents — <code>GET /docs</code> &amp; <code>GET /docs/:path</code></h4>
+      <ul>
+        <li><code>GET /docs?prefix=...</code> returns a filtered JSON list of paths visible to the authenticated visitor (<code>{ path, contentType, metadata, updatedAt }</code>). Unauthorized paths are completely omitted.</li>
+        <li><code>GET /docs/:path</code> returns a consistent JSON envelope for clean browser and LLM consumption:
+          <code>{ path, contentType, metadata, body, updatedAt }</code>.</li>
+      </ul>
+
+      <h4>2.3 Interactions — <code>POST /interact</code></h4>
+      <p>
+        A single typed endpoint handles human social flows and AI service calls uniformly:
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th><code>type</code></th>
+            <th>Purpose</th>
+            <th>Example Payload</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>knock</code></td>
+            <td>Introduce yourself &amp; request a connection</td>
+            <td><code>{ "type": "knock", "note": "Met at the Austin meetup!" }</code></td>
+          </tr>
+          <tr>
+            <td><code>claim_invite</code></td>
+            <td>Redeem a one-time invite token</td>
+            <td><code>{ "type": "claim_invite", "token": "inv_..." }</code></td>
+          </tr>
+          <tr>
+            <td><code>message</code></td>
+            <td>DM, reply, or natural-language chat with an AI node</td>
+            <td><code>{ "type": "message", "threadId": "...", "text": "..." }</code></td>
+          </tr>
+          <tr>
+            <td><code>action</code></td>
+            <td>Structured call to an advertised capability</td>
+            <td><code>{ "type": "action", "name": "recommend_books", "input": { ... } }</code></td>
+          </tr>
+        </tbody>
+      </table>
+      <ul>
+        <li><strong>Streaming Support:</strong> Clients may send <code>Accept: text/event-stream</code> to receive streamed SSE chunks (ideal for AI service nodes), with standard <code>application/json</code> as the baseline response.</li>
+      </ul>
+
+      <h4>2.4 Scoped Read Grants for External AI Services</h4>
+      <ul>
+        <li>Reuses the exact same Ed25519 signed peer-grant mechanism—no separate token protocol in v0.</li>
+        <li>When a user grants <code>books.cool-ai.net</code> read access to <code>/friends/reading-list.md</code> (optionally with an expiration), their home node records a scoped peer rule, and the AI service fetches the doc with a normal signed <code>GET /docs/friends/reading-list.md</code>.</li>
+        <li>Revoking the rule on the user's home node cuts off access immediately.</li>
+      </ul>
+    </section>
+
+    <section id="ui-model">
+      <h3>3. Visitor UI &amp; Security Sandbox <span class="badge badge-decided">Decided</span></h3>
+      <p>
+        <code>GET /view</code> (and <code>GET /view/:path</code>) uses a <strong>layered rendering model</strong> so simple
+        personal nodes stay effortless and LLM-friendly while creative nodes and AI services can ship bespoke interactive UIs safely.
+      </p>
+
+      <h4>3.1 Layered View Model (<code>GET /view</code>)</h4>
+      <div class="grid-2">
+        <div class="card">
+          <h5>Layer 1: Declarative Blocks + Theme (Default)</h5>
+          <p>JSON tree of built-in primitives (<code>Hero</code>, <code>Markdown</code>, <code>Feed</code>, <code>Grid</code>, <code>Card</code>, <code>Chat</code>, <code>ActionForm</code>, <code>NodeLinks</code>, <code>Button</code>) plus theme tokens. Zero XSS risk and trivial for LLM stewards to author.</p>
+        </div>
+        <div class="card">
+          <h5>Layer 2: Sandboxed Web Bundle (Optional)</h5>
+          <p>Full-page <code>"mode": "sandbox"</code> or embeddable <code>Widget</code> block rendering self-contained HTML/CSS/JS inside an origin-isolated <code>iframe</code> (<code>sandbox="allow-scripts"</code>) talking strictly over a typed <code>postMessage</code> bridge.</p>
+        </div>
+      </div>
+
+      <pre><code>// Example GET /view response (Declarative default with optional embedded Widget)
+{
+  "mode": "blocks", // or "sandbox"
+  "title": "Jack's Node",
+  "theme": { "accent": "#34d399", "surface": "dark", "font": "sans" },
+  "blocks": [
+    { "type": "Hero", "heading": "Hey, I'm Jack", "subtitle": "Building myu in Austin." },
+    { "type": "Feed", "source": "/friends/posts", "limit": 5 },
+    { "type": "Widget", "height": 260, "html": "&lt;!doctype html&gt;..." }
+  ]
+}</code></pre>
+
+      <h4>3.2 The 4-Method Browser Bridge</h4>
+      <p>
+        Untrusted node UIs never touch private keys or make arbitrary external requests. Both Declarative actions and Sandboxed
+        iframes communicate with the <code>myu</code> browser exclusively through 4 typed methods:
+      </p>
+      <ul>
+        <li><code>myu.navigate(target)</code> — Navigate within the current node (<code>/view/posts/1</code>) or jump to another node (<code>myu://bob.dev</code>).</li>
+        <li><code>myu.interact(payload)</code> — Send a signed (if identified) <code>POST /interact</code> back to the current node, with optional SSE streaming back to the UI.</li>
+        <li><code>myu.requestIdentify()</code> — Trigger a native browser confirmation asking the visitor whether to identify themselves to this node.</li>
+        <li><code>myu.requestGrant({ path, reason, expires })</code> — Trigger a native browser confirmation asking the visitor to grant this node scoped read access to a path on their own node.</li>
+      </ul>
+
+      <h4>3.3 Trusted Chrome &amp; Anti-Tracking CSP</h4>
+      <ul>
+        <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node kind (<code>Human</code> vs <code>AI Service</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
+        <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
+        <li><strong>Same-Node-Only CSP:</strong> Sandboxed views and Markdown media may only load assets served by the node itself (<code>GET /assets/:id</code>) or inline data URIs; arbitrary outbound network requests and third-party tracking pixels are blocked by default.</li>
+      </ul>
+    </section>
+
+    <section id="steward">
+      <h3>4. Steward Agent &amp; Browser UX <span class="badge badge-decided">Decided</span></h3>
+      <p>
+        The <code>myu</code> client combines a clean node browser with an always-accessible personal LLM steward hosted
+        on the user's home node, backed by deterministic approval guardrails and direct manual controls.
+      </p>
+
+      <h4>4.1 Browser Workspace Layout</h4>
+      <ul>
+        <li><strong>Left Rail:</strong> Quick navigation for <em>My Node</em>, <em>Connections &amp; Trust</em> (friends, circles, pending knocks, active AI grants), <em>Pinned/Bookmarked Nodes</em>, and <em>Updates</em> from connected nodes.</li>
+        <li><strong>Main Viewport:</strong> Address bar (<code>myu://handle</code>), trusted anti-spoofing chrome bar, and the rendered node UI.</li>
+        <li><strong>Collapsible Steward Drawer:</strong> Always one click/shortcut away for authoring posts, editing docs, evolving visitor views, or inspecting trust state from anywhere in the app.</li>
+      </ul>
+
+      <h4>4.2 Steward Autonomy &amp; Confirmation Guardrails</h4>
+      <div class="grid-2">
+        <div class="card">
+          <h5>Auto-Allowed (Reversible)</h5>
+          <p>Reading/organizing <code>/private/*</code>, drafting content, searching your own docs, summarizing incoming knocks/messages, and rendering live UI previews.</p>
+        </div>
+        <div class="card">
+          <h5>1-Click Owner Approval Required</h5>
+          <p>Publishing/moving docs to a wider tier, pushing live view changes, changing peer trust tiers/circles or approving knocks, creating AI service read grants, and sending outbound messages/actions.</p>
+        </div>
+      </div>
+
+      <h4>4.3 "Preview As" Lens &amp; Direct Escape Hatch</h4>
+      <ul>
+        <li><strong>Preview As Switcher:</strong> Inspect your own node as <code>Owner</code>, <code>Public</code>, <code>Known</code>, <code>Friend</code>, <code>Close</code>, any circle, or a specific peer (e.g., <em>Preview as Alice</em>)—using the exact same deterministic filter real visitors hit.</li>
+        <li><strong>Direct Manual Control:</strong> Users can always open the raw Doc Tree, View Editor, and Trust/Grants manager directly without going through the LLM.</li>
+      </ul>
+
+      <h4>4.4 Home-Node Hosted Steward &amp; Model Adapters</h4>
+      <ul>
+        <li><strong>Runs on the Home Node:</strong> Hosting the steward in the user's home node server gives it direct access to docs, trust rules, and incoming knocks across all client devices.</li>
+        <li><strong>Model-Agnostic:</strong> Pluggable LLM adapter supporting BYO API keys and local models (OpenAI-compatible, Anthropic, Gemini, Ollama) alongside optional built-in defaults on hosted providers.</li>
+      </ul>
+    </section>
+
+    <section id="discovery">
+      <h3>5. Discovery <span class="badge badge-decided">Decided</span></h3>
+      <p>
+        Discovery requires no separate centralized protocol—it layers directly onto <code>myu</code>'s permissioned
+        document tree, ordinary external service nodes, and the home-node steward.
+      </p>
+
+      <h4>5.1 Trust-Tiered Recommendations ("Vouching Webrings")</h4>
+      <ul>
+        <li>Nodes publish recommended peers and AI services using a standard convention in their doc tree: <code>/public/links.json</code>, <code>/friends/links.json</code>, and <code>/close/links.json</code> (each entry carrying <code>{ handle, kind, note, tags[] }</code>).</li>
+        <li>Discovery scales with rapport: public visitors see public favorites, while deeper tiers unlock niche AI services and close peers the owner vouches for.</li>
+        <li>Rendered natively in visitor UIs via the built-in <code>NodeLinks</code> declarative block.</li>
+      </ul>
+
+      <h4>5.2 Directory Nodes (Nodes Indexing Nodes)</h4>
+      <ul>
+        <li>Directories are ordinary external <code>myu</code> service nodes—anyone can run a general or topic-specific directory.</li>
+        <li>Nodes opt in via a signed <code>POST /interact</code> (<code>type: "action"</code>, <code>name: "register"</code>); the signature proves ownership and prevents spoofed listings.</li>
+        <li>Directories index public manifests, render a browsable <code>GET /view</code>, and expose a <code>search</code> action on <code>POST /interact</code>. New clients ship with a starter directory bookmark that users can swap or extend.</li>
+      </ul>
+
+      <h4>5.3 Staying Current (Updates Feed)</h4>
+      <ul>
+        <li><strong>Baseline (v0):</strong> Home nodes periodically poll connected nodes via signed <code>GET /docs?updatedSince=&lt;ts&gt;</code> with ETag/conditional caching to populate the Left Rail's <em>Updates</em> feed.</li>
+        <li><strong>Optional Instant Nudge:</strong> When a node publishes new content or promotes a peer's trust tier, it may optionally fire a lightweight signed ping (<code>POST /interact</code>, <code>type: "ping"</code>) to trigger an immediate refresh.</li>
+      </ul>
+
+      <h4>5.4 Steward-Assisted Scouting</h4>
+      <ul>
+        <li>The home-node steward periodically reviews <code>links.json</code> from trusted peers and subscribed directories to surface high-signal, trust-weighted suggestions without an engagement-maximizing algorithmic feed.</li>
+      </ul>
+    </section>
+
+    <section id="prototype">
+      <h3>v0 Prototype Plan <span class="badge badge-upcoming">Next Repo</span></h3>
+      <p>
+        Recommended minimal build order when starting the fresh <code>myu</code> repository—designed so the full
+        end-to-end loop (human node + external AI service node + <code>myu</code> browser) runs locally from day one:
+      </p>
+      <ol>
+        <li><strong>Core Protocol &amp; Crypto Package (<code>@myu/core</code>):</strong> Handle parsing (domain &amp; <code>user@host</code>), Ed25519 keygen/signing/verification, manifest/doc/interact/view schemas, and deterministic path-permission evaluator.</li>
+        <li><strong>Reference Home Node Server:</strong> SQLite-backed document tree + trust ladder/circles/grants store, 4-endpoint HTTP protocol, device key registration, and home-node hosted Steward agent with 1-click approval cards.</li>
+        <li><strong>Reference External AI Service Node:</strong> Standalone &lt;100-line external HTTP service (e.g., a Book Curator or Directory node) demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
+        <li><strong><code>myu</code> Browser Client:</strong> Left rail + address bar + trusted anti-spoofing chrome, Layered View renderer (Declarative Blocks + sandboxed <code>iframe</code> with the 4-method bridge and strict same-node CSP), "Preview As" lens, and collapsible Steward drawer.</li>
+      </ol>
+    </section>
+
+    <section id="decisions">
+      <h3>Decision Log</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Topic</th>
+            <th>Decision</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Project Name</td>
+            <td>Renamed from <code>khala</code> to <code>myu</code>.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Data Storage</td>
+            <td>Move away from a strict graph DB toward an LLM-native permissioned document tree (Markdown/JSON) per node.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Client &amp; UI Model</td>
+            <td>Nodes define their own visitor UI; the <code>myu</code> client functions as a browser for nodes.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>External AI Services</td>
+            <td>External HTTP endpoints/webhooks so anyone able to host a server can run an AI service node (or self-hosted human node).</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Handles &amp; Root Identity</td>
+            <td>Support both domain handles (<code>jack.dev</code>) and multi-user handles (<code>alice@myu.social</code>), backed by a stable Ed25519 root public key in <code>myu.json</code>.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Key Custody</td>
+            <td>Per-device Ed25519 keys registered in the user's home node manifest (revocable per device; no master private key syncing required).</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Visit Handshake</td>
+            <td>Anonymous browsing by default; auto-identify to connected nodes or on opt-in using stateless Ed25519 signed HTTP headers (with optional short-lived session token).</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Trust Model</td>
+            <td>Asymmetric, revocable 4-tier ladder (<code>Public</code> → <code>Known</code> → <code>Friend</code> → <code>Close</code>) paired with custom circles/scopes for tight-knit groups and scoped path grants (no separate <code>Inner</code> tier).</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Node Protocol (v0)</td>
+            <td>Minimal 4-endpoint HTTP surface: <code>/.well-known/myu.json</code>, <code>GET /view</code>, <code>GET /docs</code> (JSON envelope), and typed <code>POST /interact</code> (<code>knock</code>, <code>claim_invite</code>, <code>message</code>, <code>action</code>) with optional SSE streaming.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>AI Service Data Grants</td>
+            <td>Reuse standard signed peer-grant rules on the user's home node (with optional expiry) so external AI services fetch permitted docs via signed <code>GET /docs/:path</code> with immediate revocability.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Visitor UI Rendering</td>
+            <td>Layered model: Declarative UI Blocks + Theme as the safe default, plus optional Sandboxed HTML/CSS/JS views and embeddable <code>Widget</code> blocks in origin-isolated iframes.</td>
+          </tr>
+          <tr>
+            <td>2026-11-29</td>
+            <td>Sandbox Bridge &amp; Security</td>
+            <td>Strict 4-method bridge (<code>navigate</code>, <code>interact</code>, <code>requestIdentify</code>, <code>requestGrant</code>), trusted anti-spoofing browser chrome for all approvals, and same-node-only CSP blocking third-party tracking.</td>
+          </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td>Browser UX &amp; Guardrails</td>
+            <td>Left rail + main browser viewport + collapsible Steward drawer; auto-allowed private edits/previews vs. 1-click approval cards for publishing, trust edits, grants, and outbound messages; "Preview As" lens and direct manual escape hatches.</td>
+          </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td>Steward Runtime</td>
+            <td>Home-node hosted steward with model-agnostic adapters (OpenAI-compatible, Anthropic, Gemini, Ollama) for seamless multi-device access and direct doc/trust visibility.</td>
+          </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td>Discovery &amp; Updates</td>
+            <td>Trust-tiered <code>links.json</code> vouching webrings, opt-in Directory Nodes using standard signed <code>POST /interact</code> registration/search, ETag polling + optional <code>ping</code> nudges for updates, and steward-assisted scouting.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>
