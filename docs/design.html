@@ -338,7 +338,7 @@
       <div class="meta-row">
         <span><strong>Status:</strong> v0 Architecture Complete — Ready for Prototype</span>
         <span>•</span>
-        <span><strong>Last Updated:</strong> 2026-11-30</span>
+        <span><strong>Last Updated:</strong> 2026-12-02</span>
       </div>
     </header>
 
@@ -373,14 +373,22 @@
     <section id="architecture">
       <h3>System Overview <span class="badge badge-decided">Baseline</span></h3>
       <p>
-        Every node on <code>myu</code>—whether owned by a person or an autonomous AI service—exposes two surfaces:
+        Every node on <code>myu</code>—whether owned by a person or an autonomous AI service—exposes a minimal
+        <strong>Peer Node Protocol</strong> across two surfaces:
       </p>
       <ol>
-        <li><strong>Readable Space:</strong> A permissioned virtual filesystem of Markdown/JSON documents and node-defined visitor views, filtered deterministically per visitor.</li>
-        <li><strong>Interaction Surface:</strong> An HTTP endpoint for messages, replies, trust handshakes, and service actions.</li>
+        <li><strong>Readable Space (Pure Read-Only):</strong> A permissioned virtual filesystem of Markdown/JSON documents, binary assets, and node-defined visitor views, filtered deterministically per visitor. All <code>GET</code> reads are strictly side-effect-free and cacheable; paths are semantic, access rules (tiers, circles, explicit grants) live in SQLite metadata with optional folder defaults, and documents keep addressable revision history.</li>
+        <li><strong>Interaction Surface:</strong> An HTTP endpoint for messages, replies, trust handshakes, subscriptions, pings, and service actions.</li>
       </ol>
+      <p>
+        Personal home nodes additionally expose a private, owner-authenticated <strong>Home-Node Owner API</strong>
+        (separate from the peer protocol) for writing documents, managing trust/grants, registering device keys,
+        running "Preview As", reading the Updates feed, and conversing with the Steward agent. Each Home Node's entire
+        state (<code>myu.db</code>, <code>assets/</code>, and config) lives in a single self-contained, <strong>portable
+        node directory</strong> with built-in export/import for zero host lock-in.
+      </p>
       <div class="callout">
-        <strong>Hard Security Invariant:</strong> Access control is always enforced deterministically in code <em>before</em> data reaches a visitor or an LLM context window. Prompts never guard private data, and untrusted external messages can never escalate trust tiers without explicit owner confirmation.
+        <strong>Hard Security Invariant:</strong> Access control is always enforced deterministically in code <em>before</em> data reaches a visitor or an LLM context window. Prompts never guard private data, untrusted external messages can never escalate trust tiers without explicit owner confirmation, and approval UIs always render exact structured tool arguments/diffs rather than LLM summaries alone.
       </div>
     </section>
 
@@ -410,15 +418,15 @@
 
           <rect x="295" y="24" width="210" height="136" rx="12" fill="#1e232d" stroke="#34d399" />
           <text x="400" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Target Node (Alice / AI)</text>
-          <text x="400" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Verifies Ed25519 signature</text>
-          <text x="400" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Looks up Bob's trust tier</text>
+          <text x="400" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Verifies device + rootSig</text>
+          <text x="400" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Looks up Bob's rootKey tier</text>
           <text x="400" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">+ circles &amp; scoped grants</text>
 
           <rect x="574" y="24" width="190" height="136" rx="12" fill="#1e232d" stroke="#2a3140" />
           <text x="669" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Bob's Home Node</text>
           <text x="669" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">/.well-known/myu.json</text>
           <text x="669" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Publishes root key &amp;</text>
-          <text x="669" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">registered device keys</text>
+          <text x="669" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">root-signed device certs</text>
 
           <line x1="206" y1="64" x2="289" y2="64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow)" />
           <text x="248" y="56" text-anchor="middle" fill="#34d399" font-size="11">1. Signed GET</text>
@@ -427,7 +435,7 @@
           <text x="537" y="65" text-anchor="middle" fill="#60a5fa" font-size="10">2. Key lookup</text>
 
           <line x1="568" y1="108" x2="505" y2="108" stroke="#60a5fa" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#arrow-muted)" />
-          <text x="537" y="123" text-anchor="middle" fill="#60a5fa" font-size="10">(cached)</text>
+          <text x="537" y="123" text-anchor="middle" fill="#60a5fa" font-size="10">(SSRF-safe cache)</text>
 
           <line x1="289" y1="126" x2="206" y2="126" stroke="#34d399" stroke-width="2" marker-end="url(#arrow)" />
           <text x="248" y="143" text-anchor="middle" fill="#34d399" font-size="11">3. Tailored UI</text>
@@ -437,24 +445,26 @@
       <h4>1.1 Handles &amp; Cryptographic Identity</h4>
       <ul>
         <li><strong>Dual Handle Formats:</strong> Supports both standalone domain handles (<code>jack.dev</code>, <code>books.cool-ai.net</code> → <code>https://&lt;domain&gt;/.well-known/myu.json</code>) and multi-user hosted handles (<code>alice@myu.social</code> → <code>https://myu.social/.well-known/myu/alice.json</code>).</li>
-        <li><strong>Stable Root Identity:</strong> Every node publishes a root <strong>Ed25519 public key</strong> in its manifest. Trust grants bind to the cryptographic identity so relationships can survive a host or handle migration via a signed move notice.</li>
+        <li><strong>Stable Root Identity &amp; Hostless Migration:</strong> Every node publishes a root <strong>Ed25519 public key</strong> (<code>rootKey</code>) and a root-signed handle binding (<code>handleSig</code>) in its manifest. External nodes key trust grants to <code>rootKey</code> (not just the handle), so migrating to a new host or domain works even if the old host vanishes—the new manifest simply presents the same <code>rootKey</code> with a fresh <code>handleSig</code>.</li>
       </ul>
 
-      <h4>1.2 Key Custody (Home-Node Registered Device Keys)</h4>
+      <h4>1.2 Key Custody (Root-Signed Device Keys)</h4>
       <ul>
-        <li>Each client device (laptop, phone, CLI) generates its own local Ed25519 keypair and registers its public key (<code>keyId</code>) in the user's home node manifest.</li>
-        <li>External nodes verify requests against any active device key listed on the actor's <code>myu.json</code>.</li>
-        <li>Compromised or lost devices can be revoked individually on the home node without resetting relationships or copying master private keys across devices.</li>
+        <li>Each client device (laptop, phone, CLI) generates its own local Ed25519 keypair and registers a <strong>root-signed device certificate</strong> (<code>{ keyId, publicKey, createdAt, expiresAt?, rootSig }</code>) in the user's home node manifest.</li>
+        <li>External nodes verify <em>both</em> the request's device signature and that the device key's <code>rootSig</code> was validly signed by <code>rootKey</code>—preventing a compromised host or DNS hijack from silently injecting rogue device keys.</li>
+        <li><strong>Custody Modes (Custodial Default + Self-Sovereign Upgrade):</strong> Hosted <code>user@host</code> accounts default to custodial <code>rootKey</code> management for frictionless email-like onboarding, with a built-in upgrade path to export or rotate to an offline/passkey-held <code>rootKey</code>. Standalone self-hosted nodes (<code>jack.dev</code>) control their own <code>rootKey</code> directly. Because <code>rootSig</code> is identical on the wire in both modes, external nodes verify them uniformly.</li>
+        <li>Compromised or lost devices can be revoked individually by removing them from the manifest without resetting relationships or copying private keys across devices.</li>
       </ul>
 
-      <h4>1.3 Visit Handshake &amp; Browsing Privacy</h4>
+      <h4>1.3 Visit Handshake, Replay Defense &amp; SSRF Protection</h4>
       <ul>
         <li><strong>Anonymous by Default:</strong> Visiting an unknown node sends no identity headers, preventing unsolicited tracking by random nodes or AI services.</li>
         <li><strong>Opt-In / Known-Node Identification:</strong> The browser auto-identifies to connected nodes or when the user explicitly chooses <em>Identify as me</em>.</li>
-        <li><strong>Stateless Signed HTTP Headers:</strong> Requests carry <code>X-Myu-Actor</code>, <code>X-Myu-Key-Id</code>, <code>X-Myu-Timestamp</code> (short replay window), and <code>X-Myu-Signature</code> over <code>(method, target-host, path, timestamp, body-sha256)</code>. Target nodes may optionally return a short-lived session token to avoid re-verifying every subsequent click.</li>
+        <li><strong>Stateless Signed HTTP Headers:</strong> Requests carry <code>X-Myu-Actor</code>, <code>X-Myu-Key-Id</code>, <code>X-Myu-Timestamp</code> (short replay window, e.g. ±60s), <code>X-Myu-Nonce</code> (required on <code>POST</code>), and <code>X-Myu-Signature</code> over <code>(method, target-origin, path-and-canonical-query, timestamp, nonce, body-sha256)</code>. Target nodes track seen nonces across the timestamp window to prevent immediate replay of non-idempotent <code>POST /interact</code> calls, and may optionally return a short-lived session token to avoid re-verifying every click.</li>
+        <li><strong>SSRF &amp; Cache Guardrails:</strong> When resolving an unknown <code>X-Myu-Actor</code>'s <code>myu.json</code>, target nodes must resolve DNS first and block private, loopback, and link-local IP ranges (preventing SSRF/DNS rebinding), enforce tight timeouts and small manifest size caps, and cache manifests with a short TTL (e.g. 5–10 minutes) to balance lookup speed against device-revocation latency.</li>
       </ul>
 
-      <h4>1.4 Trust Model &amp; Connection Flows</h4>
+      <h4>1.4 Trust Model, Anti-Spam &amp; Connection Flows</h4>
       <p>
         Trust is always <strong>asymmetric</strong> (Alice's tier for Bob is independent of Bob's tier for Alice) and <strong>revocable</strong>.
       </p>
@@ -469,8 +479,8 @@
         </div>
       </div>
       <ul>
-        <li><strong>Knock / Intro:</strong> Visitor sends a signed intro to <code>POST /interact</code>; the owner's steward surfaces it and the owner assigns a tier/circle or ignores it.</li>
-        <li><strong>One-Time Invite Link:</strong> Owner generates a signed token (<code>myu://alice.dev?invite=...</code>) tied to a preset tier/circle; claiming it with a signed request auto-promotes the visitor.</li>
+        <li><strong>Knock / Intro (with Spam Controls &amp; Visible Chain of Vouching):</strong> Visitor sends a signed intro to <code>POST /interact</code>; the owner's Home Node cross-checks trusted peers' <code>links.json</code> to badge incoming knocks with mutual vouches (e.g., <em>"Vouched by Alice &amp; Ben"</em>) before the Steward surfaces them for tier/circle assignment. Nodes configure knock policies (<code>open</code> with rate limits, <code>vouched-by-friend</code> requiring a vouch in a trusted peer's <code>links.json</code>, or <code>invite-only</code>).</li>
+        <li><strong>One-Time Invite Link:</strong> Owner generates a high-entropy (≥128-bit) signed token (<code>myu://alice.dev?invite=...</code>) tied to a preset tier/circle; redeeming it via signed <code>claim_invite</code> atomically consumes the token (with rate limiting) and auto-promotes the visitor.</li>
         <li><strong>Service Handshake:</strong> Connecting to an AI service node provisions per-user private state on the service while letting the user optionally grant a narrow, revocable read scope on their own node.</li>
       </ul>
     </section>
@@ -478,8 +488,10 @@
     <section id="protocol">
       <h3>2. Node Protocol Spec (v0) <span class="badge badge-decided">Decided</span></h3>
       <p>
-        Every <code>myu</code> node—human or AI service—exposes a tiny, uniform 4-endpoint HTTP surface so anyone can build
-        a self-hosted node or external AI service in under 100 lines of code.
+        Every <code>myu</code> node—human or AI service—exposes a tiny, uniform <strong>Peer Node Protocol</strong>
+        (5 read/interact HTTP endpoints) so anyone can build a self-hosted node or external AI service in under 100 lines
+        of code. Personal home nodes keep owner writes, trust management, device enrollment, and Steward endpoints on a
+        separate, owner-authenticated <strong>Home-Node Owner API</strong>.
       </p>
 
       <h4>2.1 Manifest — <code>GET /.well-known/myu.json</code></h4>
@@ -493,9 +505,16 @@
   "kind": "agent", // "human" | "agent"
   "displayName": "Book Curator",
   "rootKey": "ed25519:base64...",
+  "handleSig": "ed25519:base64...", // rootKey signature binding rootKey → handle + endpoint
   "endpoint": "https://books.cool-ai.net/myu",
   "deviceKeys": [
-    { "keyId": "srv-1", "publicKey": "ed25519:base64...", "createdAt": "2026-11-29T00:00:00Z" }
+    {
+      "keyId": "srv-1",
+      "publicKey": "ed25519:base64...",
+      "createdAt": "2026-11-29T00:00:00Z",
+      "expiresAt": "2027-11-29T00:00:00Z", // optional
+      "rootSig": "ed25519:base64..." // rootKey delegation cert authorizing this device key
+    }
   ],
   "capabilities": [
     {
@@ -506,21 +525,24 @@
   ]
 }</code></pre>
 
-      <h4>2.2 Documents — <code>GET /docs</code> &amp; <code>GET /docs/:path</code></h4>
+      <h4>2.2 Documents &amp; Binary Assets — <code>GET /docs</code>, <code>GET /docs/:path</code> &amp; <code>GET /assets/:id</code></h4>
       <ul>
-        <li><code>GET /docs?prefix=...</code> returns a filtered JSON list of paths visible to the authenticated visitor (<code>{ path, contentType, metadata, updatedAt }</code>). Unauthorized paths are completely omitted.</li>
+        <li><strong>Semantic Paths, Pure Reads &amp; Addressable Revisions:</strong> Document paths stay semantic (e.g., <code>/posts/hello.md</code>, <code>/lists/reading-list.md</code>) rather than encoding trust tiers in URL prefixes. Access rules (minimum tier, custom circles, explicit peer grants) live in SQLite ACL metadata with optional folder-level defaults (e.g., <code>/private/**</code> defaults to owner-only). All <code>GET</code> endpoints are strictly side-effect-free, and every write creates an immutable revision (addressable via <code>?rev=N</code> on owner/Steward reads) so promoting docs never breaks permalinks and edits are cleanly diffable and reversible.</li>
+        <li><code>GET /docs?prefix=...&amp;cursor=...&amp;includeBody=false</code> returns a filtered JSON list of paths visible to the authenticated visitor (<code>{ items: [{ path, rev, contentType, metadata, body?, updatedAt }], deleted?: [path], nextCursor }</code>). Unauthorized paths are completely omitted; <code>includeBody=true</code> avoids N+1 waterfalls for feeds, and server-issued monotonic <code>cursor</code> + <code>deleted[]</code> tombstones handle incremental sync without clock skew.</li>
         <li><code>GET /docs/:path</code> returns a consistent JSON envelope for clean browser and LLM consumption:
-          <code>{ path, contentType, metadata, body, updatedAt }</code>.</li>
+          <code>{ path, rev, contentType, metadata, body, updatedAt }</code>.</li>
+        <li><code>GET /assets/:id</code> serves binary media (images, audio, files) using the exact same deterministic per-visitor ACL evaluation as documents, so private media stays revocable and never relies on public unauthenticated URLs.</li>
       </ul>
 
       <h4>2.3 Interactions — <code>POST /interact</code></h4>
       <p>
-        A single typed endpoint handles human social flows and AI service calls uniformly:
+        A single typed endpoint handles human social flows, sync nudges, and AI service calls uniformly:
       </p>
       <table>
         <thead>
           <tr>
             <th><code>type</code></th>
+            <th>Auth</th>
             <th>Purpose</th>
             <th>Example Payload</th>
           </tr>
@@ -528,34 +550,53 @@
         <tbody>
           <tr>
             <td><code>knock</code></td>
+            <td>Signed</td>
             <td>Introduce yourself &amp; request a connection</td>
             <td><code>{ "type": "knock", "note": "Met at the Austin meetup!" }</code></td>
           </tr>
           <tr>
             <td><code>claim_invite</code></td>
+            <td>Signed</td>
             <td>Redeem a one-time invite token</td>
             <td><code>{ "type": "claim_invite", "token": "inv_..." }</code></td>
           </tr>
           <tr>
             <td><code>message</code></td>
+            <td>Policy*</td>
             <td>DM, reply, or natural-language chat with an AI node</td>
             <td><code>{ "type": "message", "threadId": "...", "text": "..." }</code></td>
           </tr>
           <tr>
             <td><code>action</code></td>
+            <td>Policy*</td>
             <td>Structured call to an advertised capability</td>
             <td><code>{ "type": "action", "name": "recommend_books", "input": { ... } }</code></td>
+          </tr>
+          <tr>
+            <td><code>subscribe</code> / <code>unsubscribe</code></td>
+            <td>Signed</td>
+            <td>Opt in/out of targeted update pings for permitted path prefixes</td>
+            <td><code>{ "type": "subscribe", "prefixes": ["/posts"] }</code></td>
+          </tr>
+          <tr>
+            <td><code>ping</code></td>
+            <td>Signed</td>
+            <td>Lightweight data-free nudge that content, DMs, or trust changed</td>
+            <td><code>{ "type": "ping", "reason": "updated", "prefix": "/posts" }</code></td>
           </tr>
         </tbody>
       </table>
       <ul>
+        <li><strong>Host-Owned Threads (v0 Messaging Model):</strong> All <code>message</code> conversations—including 1:1 human DMs, post replies, and AI service chats—live as permissioned documents on the hosting node (e.g., <code>/threads/&lt;threadId&gt;.json</code> scoped strictly to the participating <code>rootKey</code>s). Participants read threads via standard <code>GET /docs</code>, append via signed <code>POST /interact</code>, and are automatically subscribed to instant <code>ping</code> (<code>reason: "message"</code>) nudges so new DMs surface immediately without a separate sync protocol.</li>
+        <li><strong>Targeted Data-Free Pings:</strong> Nodes send <code>ping</code> nudges only to opted-in subscribers (and DM thread participants). Pings carry no private document content—the receiver always pulls actual data via signed <code>GET /docs?cursor=...</code> so ACL checks and revocations stay airtight.</li>
+        <li><strong>Auth Policy (*):</strong> <code>knock</code>, <code>claim_invite</code>, <code>subscribe</code>, <code>unsubscribe</code>, and <code>ping</code> always require a verified signed actor. Public AI service nodes may optionally accept anonymous <code>message</code>/<code>action</code> calls (e.g., public demos), while human nodes typically require an identified peer meeting a minimum tier.</li>
         <li><strong>Streaming Support:</strong> Clients may send <code>Accept: text/event-stream</code> to receive streamed SSE chunks (ideal for AI service nodes), with standard <code>application/json</code> as the baseline response.</li>
       </ul>
 
       <h4>2.4 Scoped Read Grants for External AI Services</h4>
       <ul>
         <li>Reuses the exact same Ed25519 signed peer-grant mechanism—no separate token protocol in v0.</li>
-        <li>When a user grants <code>books.cool-ai.net</code> read access to <code>/friends/reading-list.md</code> (optionally with an expiration), their home node records a scoped peer rule, and the AI service fetches the doc with a normal signed <code>GET /docs/friends/reading-list.md</code>.</li>
+        <li>When a user grants <code>books.cool-ai.net</code> read access to <code>/lists/reading-list.md</code> (optionally with an expiration), their home node records a scoped peer rule keyed to the service's <code>rootKey</code>, and the AI service fetches the doc with a normal signed <code>GET /docs/lists/reading-list.md</code>.</li>
         <li>Revoking the rule on the user's home node cuts off access immediately.</li>
       </ul>
     </section>
@@ -578,6 +619,9 @@
           <p>Full-page <code>"mode": "sandbox"</code> or embeddable <code>Widget</code> block rendering self-contained HTML/CSS/JS inside an origin-isolated <code>iframe</code> (<code>sandbox="allow-scripts"</code>) talking strictly over a typed <code>postMessage</code> bridge.</p>
         </div>
       </div>
+      <p>
+        <code>GET /view</code> is always filtered deterministically per visitor on the node—blocks referencing unauthorized paths are omitted before transmission so private paths are never leaked. Declarative feed/list blocks may either inline hydrated items or fetch via <code>GET /docs?prefix=...&amp;includeBody=true</code> to avoid N+1 request waterfalls.
+      </p>
 
       <pre><code>// Example GET /view response (Declarative default with optional embedded Widget)
 {
@@ -586,7 +630,7 @@
   "theme": { "accent": "#34d399", "surface": "dark", "font": "sans" },
   "blocks": [
     { "type": "Hero", "heading": "Hey, I'm Jack", "subtitle": "Building myu in Austin." },
-    { "type": "Feed", "source": "/friends/posts", "limit": 5 },
+    { "type": "Feed", "source": "/posts", "limit": 5 },
     { "type": "Widget", "height": 260, "html": "&lt;!doctype html&gt;..." }
   ]
 }</code></pre>
@@ -597,17 +641,27 @@
         iframes communicate with the <code>myu</code> browser exclusively through 4 typed methods:
       </p>
       <ul>
-        <li><code>myu.navigate(target)</code> — Navigate within the current node (<code>/view/posts/1</code>) or jump to another node (<code>myu://bob.dev</code>).</li>
+        <li><code>myu.navigate(target)</code> — Navigate within the current node (<code>/view/posts/1</code>) or jump to another node (<code>myu://bob.dev</code>). External navigation requires user activation.</li>
         <li><code>myu.interact(payload)</code> — Send a signed (if identified) <code>POST /interact</code> back to the current node, with optional SSE streaming back to the UI.</li>
         <li><code>myu.requestIdentify()</code> — Trigger a native browser confirmation asking the visitor whether to identify themselves to this node.</li>
         <li><code>myu.requestGrant({ path, reason, expires })</code> — Trigger a native browser confirmation asking the visitor to grant this node scoped read access to a path on their own node.</li>
       </ul>
+      <p>
+        <strong>Anti-Prompt-Spam Guardrail:</strong> <code>requestIdentify</code> and <code>requestGrant</code> are strictly user-gesture gated and rate-limited by the browser host so a malicious widget cannot auto-pop permission modals on page load or trap the user in a loop.
+      </p>
 
-      <h4>3.3 Trusted Chrome &amp; Anti-Tracking CSP</h4>
+      <h4>3.3 Trusted Chrome, Authenticated Media Proxy &amp; Strict CSP</h4>
       <ul>
         <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node kind (<code>Human</code> vs <code>AI Service</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
         <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
-        <li><strong>Same-Node-Only CSP:</strong> Sandboxed views and Markdown media may only load assets served by the node itself (<code>GET /assets/:id</code>) or inline data URIs; arbitrary outbound network requests and third-party tracking pixels are blocked by default.</li>
+        <li><strong>Browser-Proxied Authenticated Media:</strong> Because <code>&lt;img&gt;</code> tags and opaque-origin iframes cannot attach <code>X-Myu-Signature</code> headers, the <code>myu</code> browser fetches permitted <code>GET /assets/:id</code> resources on the view's behalf (with signed headers) and exposes them via <code>blob:</code> URLs or a dedicated local sandbox protocol handler (e.g., <code>myu-sandbox://&lt;view-id&gt;/assets/:id</code>). Private photos remain revocable and never leak across nodes.</li>
+        <li><strong>Real HTTP CSP with Opt-In External Resources:</strong> Sandboxed views are served by the desktop browser's local sandbox protocol handler with strict default HTTP <code>Content-Security-Policy</code> headers (<code>default-src 'none'; connect-src 'none'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) so unknown nodes can never leak visitor IPs or load third-party trackers silently. Nodes may declare external origins (CDNs, fonts, media embeds) in their view manifest; the browser exposes click-to-load safe embeds or a native chrome opt-in ("Allow external resources for this node" — per-session or remembered) that selectively relaxes CSP for trusted nodes.</li>
+      </ul>
+
+      <h4>3.4 Hybrid Client Architecture (Desktop-First + Public HTML Fallback)</h4>
+      <ul>
+        <li><strong>Privileged Desktop Browser (Primary):</strong> A desktop app (Tauri/Electron) is the flagship <code>myu</code> experience—providing OS Keychain device key storage, direct cross-origin requests with no CORS friction, true anonymous browsing, custom <code>myu-sandbox://</code> HTTP CSP + authenticated media proxying, and the full Steward / "Preview As" workspace.</li>
+        <li><strong>Lightweight Public HTML Fallback:</strong> Nodes optionally render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) so links shared on the open web work instantly with zero install, paired with an <em>Open in myu</em> deep link (<code>myu://jack.dev</code>) to unlock identified tiers, interactive widgets, and full desktop capabilities.</li>
       </ul>
     </section>
 
@@ -625,17 +679,21 @@
         <li><strong>Collapsible Steward Drawer:</strong> Always one click/shortcut away for authoring posts, editing docs, evolving visitor views, or inspecting trust state from anywhere in the app.</li>
       </ul>
 
-      <h4>4.2 Steward Autonomy &amp; Confirmation Guardrails</h4>
+      <h4>4.2 Steward Autonomy, Reversibility &amp; Prompt-Injection Guardrails</h4>
       <div class="grid-2">
         <div class="card">
-          <h5>Auto-Allowed (Reversible)</h5>
-          <p>Reading/organizing <code>/private/*</code>, drafting content, searching your own docs, summarizing incoming knocks/messages, and rendering live UI previews.</p>
+          <h5>Auto-Allowed (Versioned &amp; Reversible)</h5>
+          <p>Reading/organizing <code>/private/*</code>, drafting content, searching your own docs, summarizing incoming knocks/messages, and rendering live UI previews—backed by lightweight document version snapshots so any edit can be undone.</p>
         </div>
         <div class="card">
           <h5>1-Click Owner Approval Required</h5>
-          <p>Publishing/moving docs to a wider tier, pushing live view changes, changing peer trust tiers/circles or approving knocks, creating AI service read grants, and sending outbound messages/actions.</p>
+          <p>Publishing/changing doc ACLs to a wider tier, pushing live view changes, changing peer trust tiers/circles or approving knocks, creating AI service read grants, and sending outbound messages/actions.</p>
         </div>
       </div>
+      <ul>
+        <li><strong>Deterministic Approval Cards:</strong> Approval UIs are rendered directly by browser chrome from exact structured tool arguments and diffs (exact path, target tier/circle, recipient handle, expiry)—never trusting an LLM-written summary as the sole description of an action.</li>
+        <li><strong>Least-Privilege Read-Only Passes:</strong> Background Steward passes that ingest untrusted external input (summarizing incoming knocks/messages, scouting peer <code>links.json</code> or directories) run with read-only tool scopes and zero write/mutation tools attached.</li>
+      </ul>
 
       <h4>4.3 "Preview As" Lens &amp; Direct Escape Hatch</h4>
       <ul>
@@ -659,8 +717,8 @@
 
       <h4>5.1 Trust-Tiered Recommendations ("Vouching Webrings")</h4>
       <ul>
-        <li>Nodes publish recommended peers and AI services using a standard convention in their doc tree: <code>/public/links.json</code>, <code>/friends/links.json</code>, and <code>/close/links.json</code> (each entry carrying <code>{ handle, kind, note, tags[] }</code>).</li>
-        <li>Discovery scales with rapport: public visitors see public favorites, while deeper tiers unlock niche AI services and close peers the owner vouches for.</li>
+        <li>Nodes publish recommended peers and AI services using a standard semantic doc convention: <code>/links.json</code> (with per-entry ACL tags filtered deterministically per visitor) or individual link documents under <code>/links/*</code> (each entry carrying <code>{ handle, kind, note, tags[] }</code>).</li>
+        <li>Discovery scales with rapport: public visitors see public favorites, while deeper tiers and circles unlock niche AI services and close peers the owner vouches for—and also power <code>vouched-by-friend</code> anti-spam knock policies.</li>
         <li>Rendered natively in visitor UIs via the built-in <code>NodeLinks</code> declarative block.</li>
       </ul>
 
@@ -673,27 +731,28 @@
 
       <h4>5.3 Staying Current (Updates Feed)</h4>
       <ul>
-        <li><strong>Baseline (v0):</strong> Home nodes periodically poll connected nodes via signed <code>GET /docs?updatedSince=&lt;ts&gt;</code> with ETag/conditional caching to populate the Left Rail's <em>Updates</em> feed.</li>
-        <li><strong>Optional Instant Nudge:</strong> When a node publishes new content or promotes a peer's trust tier, it may optionally fire a lightweight signed ping (<code>POST /interact</code>, <code>type: "ping"</code>) to trigger an immediate refresh.</li>
+        <li><strong>Targeted Subscriptions + Instant Nudges:</strong> Connected peers may send a signed <code>subscribe</code> (<code>prefixes: ["/posts"]</code>) so the host fires lightweight, data-free <code>ping</code> nudges only to peers who opted in (and automatically to DM thread participants), giving real-time push responsiveness without blasting pings to every <code>Known</code> peer.</li>
+        <li><strong>Cursor-Based Pull Sync (Baseline):</strong> On receiving a <code>ping</code>—or on periodic fallback polling—home nodes fetch updates via signed <code>GET /docs?cursor=&lt;opaque&gt;</code> with ETag/conditional caching and server-issued monotonic cursors (avoiding clock skew), including <code>deleted[]</code> tombstones so removed or revoked docs clear cleanly from the Left Rail's <em>Updates</em> feed.</li>
       </ul>
 
       <h4>5.4 Steward-Assisted Scouting</h4>
       <ul>
-        <li>The home-node steward periodically reviews <code>links.json</code> from trusted peers and subscribed directories to surface high-signal, trust-weighted suggestions without an engagement-maximizing algorithmic feed.</li>
+        <li>The home-node steward periodically reviews <code>links.json</code> from trusted peers and subscribed directories (in a read-only pass) to surface high-signal, trust-weighted suggestions without an engagement-maximizing algorithmic feed.</li>
       </ul>
     </section>
 
     <section id="prototype">
-      <h3>v0 Prototype Plan <span class="badge badge-upcoming">Next Repo</span></h3>
+      <h3>v0 Prototype Plan <span class="badge badge-upcoming">Ready to Build</span></h3>
       <p>
-        Recommended minimal build order when starting the fresh <code>myu</code> repository—designed so the full
-        end-to-end loop (human node + external AI service node + <code>myu</code> browser) runs locally from day one:
+        Concrete v0 stack (<strong>Go + SQLite</strong> Home Node server + <strong>Tauri/TypeScript</strong> desktop
+        browser) and build order—designed so the full end-to-end loop (human node + external AI service node +
+        <code>myu</code> desktop browser) runs locally from day one:
       </p>
       <ol>
-        <li><strong>Core Protocol &amp; Crypto Package (<code>@myu/core</code>):</strong> Handle parsing (domain &amp; <code>user@host</code>), Ed25519 keygen/signing/verification, manifest/doc/interact/view schemas, and deterministic path-permission evaluator.</li>
-        <li><strong>Reference Home Node Server:</strong> SQLite-backed document tree + trust ladder/circles/grants store, 4-endpoint HTTP protocol, device key registration, and home-node hosted Steward agent with 1-click approval cards.</li>
-        <li><strong>Reference External AI Service Node:</strong> Standalone &lt;100-line external HTTP service (e.g., a Book Curator or Directory node) demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
-        <li><strong><code>myu</code> Browser Client:</strong> Left rail + address bar + trusted anti-spoofing chrome, Layered View renderer (Declarative Blocks + sandboxed <code>iframe</code> with the 4-method bridge and strict same-node CSP), "Preview As" lens, and collapsible Steward drawer.</li>
+        <li><strong>Protocol Spec &amp; Cross-Language Golden Test Vectors (<code>spec/</code>):</strong> Canonical JSON schemas and shared test vectors (handle parsing, Ed25519 root/device cert signatures, canonical HTTP request signing with query &amp; POST nonces, and semantic-path ACL evaluation) verified identically across Go, Rust, and TypeScript.</li>
+        <li><strong>Reference Home Node Server (<code>server/</code> — Go + SQLite):</strong> Single-binary Go daemon (<code>myud</code>) backed by pure-Go SQLite inside a single portable node directory (with archive export/import), addressable revision snapshots, SSRF-safe <code>net.Dialer.Control</code> manifest resolver, 5-endpoint Peer Node Protocol + Owner API, host-owned DM/chat threads, <code>subscribe</code>/targeted <code>ping</code>, mutual-vouch knock enrichment, lightweight public HTML fallback (<code>html/template</code>), and home-node hosted Steward agent with deterministic 1-click approval cards.</li>
+        <li><strong>Reference External AI Service Node (<code>examples/</code>):</strong> Standalone &lt;100-line external HTTP service (e.g., a Book Curator or Directory node) demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
+        <li><strong><code>myu</code> Desktop Browser Client (<code>desktop/</code> — Tauri + React/TypeScript):</strong> Privileged Tauri desktop app (Rust shell for OS Keychain device keys, direct non-CORS HTTP, and <code>myu-sandbox://</code> custom protocol handler for real HTTP CSP + authenticated <code>/assets/:id</code> media proxy) + React/TS workspace (left rail, trusted chrome, Layered View renderer with opt-in external origins, "Preview As" lens, mutual-vouch knock cards, and Steward drawer).</li>
       </ol>
     </section>
 
@@ -751,7 +810,7 @@
           <tr>
             <td>2026-11-29</td>
             <td>Node Protocol (v0)</td>
-            <td>Minimal 4-endpoint HTTP surface: <code>/.well-known/myu.json</code>, <code>GET /view</code>, <code>GET /docs</code> (JSON envelope), and typed <code>POST /interact</code> (<code>knock</code>, <code>claim_invite</code>, <code>message</code>, <code>action</code>) with optional SSE streaming.</td>
+            <td>Minimal Peer Node Protocol surface: <code>/.well-known/myu.json</code>, <code>GET /view</code>, <code>GET /docs</code>, <code>GET /assets/:id</code>, and typed <code>POST /interact</code> (<code>knock</code>, <code>claim_invite</code>, <code>message</code>, <code>action</code>, <code>ping</code>) with optional SSE streaming, cleanly separated from the private Home-Node Owner API.</td>
           </tr>
           <tr>
             <td>2026-11-29</td>
@@ -781,7 +840,22 @@
           <tr>
             <td>2026-11-30</td>
             <td>Discovery &amp; Updates</td>
-            <td>Trust-tiered <code>links.json</code> vouching webrings, opt-in Directory Nodes using standard signed <code>POST /interact</code> registration/search, ETag polling + optional <code>ping</code> nudges for updates, and steward-assisted scouting.</td>
+            <td>Trust-tiered <code>links.json</code> vouching webrings, opt-in Directory Nodes using standard signed <code>POST /interact</code> registration/search, cursor-based polling with tombstones + optional <code>ping</code> nudges for updates, and read-only steward scouting.</td>
+          </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td>Security &amp; Protocol Hardening</td>
+            <td>Added root-signed device certs (<code>rootSig</code>) &amp; handle bindings, canonical query + POST nonce signing, SSRF-safe manifest resolution, semantic paths with SQLite ACL metadata + doc version snapshots, browser-proxied private <code>/assets/:id</code> with real HTTP CSP headers, gesture-gated bridge prompts, deterministic approval cards, and knock anti-spam policies.</td>
+          </tr>
+          <tr>
+            <td>2026-11-30</td>
+            <td>v0 Architecture Trade-offs</td>
+            <td>Locked in: (1) Hybrid client — privileged Desktop browser (Tauri/Electron) + lightweight read-only public HTML fallback; (2) Custodial root-key default on hosted accounts with self-sovereign export/rotation upgrade; (3) Host-owned threads for v0 human DMs, replies, and AI chats (participant-scoped docs + <code>ping</code> nudges); (4) Strict default CSP with click-to-load / opt-in external origins per node; (5) Semantic paths + SQLite ACL metadata.</td>
+          </tr>
+          <tr>
+            <td>2026-12-02</td>
+            <td>v0 Stack &amp; Urbit-Inspired Refinements</td>
+            <td>Selected <strong>Go + SQLite</strong> (single-binary <code>myud</code>) + <strong>Tauri/TypeScript</strong> desktop client + cross-language golden test vectors (<code>spec/</code>). Added: single-directory portable node archive (export/import), explicit <code>subscribe</code>/<code>unsubscribe</code> for targeted data-free <code>ping</code>s, pure read-only <code>GET</code> semantics with addressable revisions (<code>?rev=N</code>), and visible mutual-vouch badges on incoming knocks.</td>
           </tr>
         </tbody>
       </table>
