@@ -1,0 +1,91 @@
+# myu Protocol Wire Specification (v0.1)
+
+This document defines the exact wire-level canonical formats verified by the cross-language golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, Rust Tauri shell, TypeScript frontend, external nodes) MUST pass these vectors identically.
+
+## 1. Handles & Manifest Resolution
+
+Two handle forms are valid (normalized to lowercase, trimmed, without `myu://` scheme):
+
+1. **Standalone domain handle**: `<host>[:<port>]` (e.g., `jack.dev`, `books.cool-ai.net`, `localhost:8080`)
+   - Manifest URL: `<scheme>://<host>[:<port>]/.well-known/myu.json`
+2. **Hosted user handle**: `<user>@<host>[:<port>]` (e.g., `alice@myu.social`)
+   - `<user>` matches `^[a-z0-9][a-z0-9._-]{0,63}$`
+   - Manifest URL: `<scheme>://<host>[:<port>]/.well-known/myu/<user>.json`
+
+Default `<scheme>` is `https`. Local development handles (`localhost`, `127.0.0.1`, `[::1]`) may use `http` when local-dev mode is explicitly enabled.
+
+## 2. Key Encoding & Root Delegation Signatures
+
+- All Ed25519 public keys and signatures use standard Base64 (RFC 4648 with padding) prefixed with `ed25519:`:
+  - `ed25519:<base64(32-byte-pubkey)>`
+  - `ed25519:<base64(64-byte-signature)>`
+
+### 2.1 Handle Binding (`handleSig`)
+
+Signed by the node's `rootKey` private key over the UTF-8 newline-delimited canonical string:
+
+```
+myu-handle-v1
+<normalized-handle>
+<endpoint-url>
+<root-key-string>
+```
+
+### 2.2 Device Key Certificate (`rootSig`)
+
+Signed by the node's `rootKey` private key over the UTF-8 newline-delimited canonical string:
+
+```
+myu-device-v1
+<root-key-string>
+<key-id>
+<device-public-key-string>
+<created-at-rfc3339>
+<expires-at-rfc3339-or-empty>
+```
+
+External nodes MUST verify both the device key's `rootSig` against `rootKey` (and `expiresAt` if non-empty) AND the HTTP request's `X-Myu-Signature` against the device's `publicKey`.
+
+## 3. Canonical HTTP Request Signing
+
+Signed requests carry headers:
+- `X-Myu-Actor`: normalized actor handle (e.g., `bob.dev` or `bob@myu.social`)
+- `X-Myu-Key-Id`: device `keyId` listed in actor's manifest
+- `X-Myu-Timestamp`: Unix epoch seconds (decimal string), verified within ±60 seconds
+- `X-Myu-Nonce`: unique random string (REQUIRED on `POST`, optional on `GET`), tracked in a replay cache across the timestamp window
+- `X-Myu-Signature`: `ed25519:<base64(sig)>`
+
+Canonical signing string (UTF-8, `\n`-separated, no trailing newline):
+
+```
+myu-http-v1
+<UPPERCASE-METHOD>
+<lowercase-origin>
+<path-with-canonical-query>
+<timestamp>
+<nonce-or-empty>
+<lowercase-hex-sha256-of-raw-body>
+```
+
+Rules:
+- `<lowercase-origin>`: `<scheme>://<host>[:<port>]` (omit default ports `:443` for https, `:80` for http).
+- `<path-with-canonical-query>`: raw path starting with `/` (e.g., `/myu/docs`), followed by `?` + query parameters sorted lexicographically by key (then by value), RFC 3986 percent-encoded. Omit `?` when there are no query parameters.
+- `<lowercase-hex-sha256-of-raw-body>`: SHA-256 hex digest of the exact request body bytes (for empty body: `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`).
+
+## 4. Semantic Path ACL Evaluation
+
+Trust tiers are ordered integers:
+- `public` = `0`
+- `known` = `1`
+- `friend` = `2`
+- `close` = `3`
+- `owner` = `4` (never granted to external peers)
+
+Evaluation order for visitor `V` (with `tier`, `circles[]`, `rootKey`) requesting `path`:
+1. If `V` is the node owner → **ALLOW**.
+2. Find the effective ACL for `path`: explicit per-path ACL if present, otherwise nearest matching folder default rule (longest prefix match; `/private/**` defaults to `owner`-only if no explicit rule overrides it), otherwise deny-by-default (`owner`-only).
+3. If `V` has an active (non-expired) **explicit peer grant** covering `path` (exact match or prefix match ending in `/`) → **ALLOW**.
+4. If the effective ACL explicitly allows `V.rootKey` (e.g., host-owned DM thread participants) → **ALLOW**.
+5. If `acl.minTier` is set and `V.tier >= acl.minTier` → **ALLOW**.
+6. If `acl.circles` intersects `V.circles` → **ALLOW**.
+7. Otherwise → **DENY**.

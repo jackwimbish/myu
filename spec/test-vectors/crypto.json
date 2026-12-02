@@ -1,0 +1,50 @@
+{
+  "version": "0.1",
+  "rootSeed": "ed25519-seed:AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+  "rootKey": "ed25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+  "deviceSeed": "ed25519-seed:ZWZnaGlqa2xtbm9wcXJzdHV2d3h5ent8fX5/gIGCg4Q=",
+  "deviceKey": {
+    "keyId": "laptop-1",
+    "publicKey": "ed25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=",
+    "createdAt": "2026-12-01T00:00:00Z",
+    "expiresAt": "2027-12-01T00:00:00Z",
+    "canonical": "myu-device-v1\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=\nlaptop-1\ned25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=\n2026-12-01T00:00:00Z\n2027-12-01T00:00:00Z",
+    "rootSig": "ed25519:Lq6fN8ewBCe270YyanlFxNrUJzXlcZOc2WZU4wxyRZvaG6dFBOnWJrU2j/n9xqLINFUTmlH1sZ/imFZQh1tyCQ=="
+  },
+  "handleBinding": {
+    "handle": "alice@myu.social",
+    "endpoint": "https://myu.social/users/alice/myu",
+    "canonical": "myu-handle-v1\nalice@myu.social\nhttps://myu.social/users/alice/myu\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+    "handleSig": "ed25519:nKmwcQQwvXGYz9F2oz/qBYYRIir7Fv+0+7SY1xlQD8YDQEqxQN1K+KQd99cuFcAcBZVU8butO2cQzJLfvhnmDw=="
+  },
+  "httpRequests": [
+    {
+      "name": "signed GET with unsorted query params",
+      "method": "GET",
+      "url": "https://jack.dev:443/myu/docs?prefix=%2Fposts\u0026includeBody=true\u0026cursor=42",
+      "actor": "alice@myu.social",
+      "keyId": "laptop-1",
+      "timestamp": "1796169600",
+      "nonce": "",
+      "body": "",
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "pathAndQuery": "/myu/docs?cursor=42\u0026includeBody=true\u0026prefix=%2Fposts",
+      "canonical": "myu-http-v1\nGET\nhttps://jack.dev\n/myu/docs?cursor=42\u0026includeBody=true\u0026prefix=%2Fposts\n1796169600\n\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "ed25519:JJJYC5m5JX2Hfz7BhH+Ap/aPx4/X8l8dGYjTgJ0X7xce92RAJhRYPBzd7EW1WgvVYvStXslcxmlFxD3p2UlsDg=="
+    },
+    {
+      "name": "signed POST interact with nonce and JSON body",
+      "method": "POST",
+      "url": "https://jack.dev/myu/interact",
+      "actor": "alice@myu.social",
+      "keyId": "laptop-1",
+      "timestamp": "1796169600",
+      "nonce": "nonce_2026_12_02_abc123",
+      "body": "{\"type\":\"knock\",\"note\":\"Met at the Austin meetup!\"}",
+      "bodySha256": "10caf13b99137f2045ad2da55b30bc938ea77d9df7a8455349abdc71f7c48add",
+      "pathAndQuery": "/myu/interact",
+      "canonical": "myu-http-v1\nPOST\nhttps://jack.dev\n/myu/interact\n1796169600\nnonce_2026_12_02_abc123\n10caf13b99137f2045ad2da55b30bc938ea77d9df7a8455349abdc71f7c48add",
+      "signature": "ed25519:HXAHOTgL5X1q1freK4p6i8PJBTVSFYfxSy2kzRF7XgPL4usV4k5hIQY2LGM4fqEWEaw1YSMVw84Kw33LpOucCw=="
+    }
+  ]
+}

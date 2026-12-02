@@ -1,0 +1,101 @@
+{
+  "version": "0.1",
+  "cases": [
+    {
+      "name": "standalone domain",
+      "input": "jack.dev",
+      "allowLocalHTTP": false,
+      "valid": true,
+      "normalized": "jack.dev",
+      "kind": "domain",
+      "host": "jack.dev",
+      "user": "",
+      "manifestUrl": "https://jack.dev/.well-known/myu.json"
+    },
+    {
+      "name": "standalone subdomain with scheme and uppercase",
+      "input": "myu://Books.Cool-AI.Net/",
+      "allowLocalHTTP": false,
+      "valid": true,
+      "normalized": "books.cool-ai.net",
+      "kind": "domain",
+      "host": "books.cool-ai.net",
+      "user": "",
+      "manifestUrl": "https://books.cool-ai.net/.well-known/myu.json"
+    },
+    {
+      "name": "hosted user handle",
+      "input": "Alice@Myu.Social",
+      "allowLocalHTTP": false,
+      "valid": true,
+      "normalized": "alice@myu.social",
+      "kind": "hosted",
+      "host": "myu.social",
+      "user": "alice",
+      "manifestUrl": "https://myu.social/.well-known/myu/alice.json"
+    },
+    {
+      "name": "hosted user handle with scheme",
+      "input": "myu://bob_1.test@myu.social",
+      "allowLocalHTTP": false,
+      "valid": true,
+      "normalized": "bob_1.test@myu.social",
+      "kind": "hosted",
+      "host": "myu.social",
+      "user": "bob_1.test",
+      "manifestUrl": "https://myu.social/.well-known/myu/bob_1.test.json"
+    },
+    {
+      "name": "localhost domain in local dev mode",
+      "input": "localhost:8081",
+      "allowLocalHTTP": true,
+      "valid": true,
+      "normalized": "localhost:8081",
+      "kind": "domain",
+      "host": "localhost:8081",
+      "user": "",
+      "manifestUrl": "http://localhost:8081/.well-known/myu.json"
+    },
+    {
+      "name": "localhost hosted user in local dev mode",
+      "input": "alice@127.0.0.1:9000",
+      "allowLocalHTTP": true,
+      "valid": true,
+      "normalized": "alice@127.0.0.1:9000",
+      "kind": "hosted",
+      "host": "127.0.0.1:9000",
+      "user": "alice",
+      "manifestUrl": "http://127.0.0.1:9000/.well-known/myu/alice.json"
+    },
+    {
+      "name": "reject empty handle",
+      "input": "   ",
+      "allowLocalHTTP": false,
+      "valid": false
+    },
+    {
+      "name": "reject path traversal in user",
+      "input": "../admin@myu.social",
+      "allowLocalHTTP": false,
+      "valid": false
+    },
+    {
+      "name": "reject multiple at signs",
+      "input": "a@b@myu.social",
+      "allowLocalHTTP": false,
+      "valid": false
+    },
+    {
+      "name": "reject spaces in host",
+      "input": "jack dev",
+      "allowLocalHTTP": false,
+      "valid": false
+    },
+    {
+      "name": "reject single-label non-localhost host when local HTTP disabled",
+      "input": "intranet",
+      "allowLocalHTTP": false,
+      "valid": false
+    }
+  ]
+}

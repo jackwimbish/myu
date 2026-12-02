@@ -1,0 +1,117 @@
+{
+  "version": "0.1",
+  "now": "2026-12-02T00:00:00Z",
+  "folderDefaults": [
+    { "prefix": "/private/", "minTier": "owner" },
+    { "prefix": "/public/", "minTier": "public" }
+  ],
+  "pathACLs": [
+    { "path": "/posts/welcome.md", "minTier": "public" },
+    { "path": "/posts/austin-notes.md", "minTier": "friend" },
+    { "path": "/lists/reading-list.md", "minTier": "friend", "circles": ["book-club"] },
+    { "path": "/threads/dm-alice-bob.json", "minTier": "owner", "allowRootKeys": ["ed25519:BOB_ROOT"] }
+  ],
+  "grants": [
+    {
+      "rootKey": "ed25519:BOOK_AI_ROOT",
+      "path": "/lists/reading-list.md",
+      "expiresAt": "2026-12-10T00:00:00Z"
+    },
+    {
+      "rootKey": "ed25519:EXPIRED_AI_ROOT",
+      "path": "/lists/reading-list.md",
+      "expiresAt": "2026-11-30T00:00:00Z"
+    },
+    {
+      "rootKey": "ed25519:PREFIX_AI_ROOT",
+      "path": "/posts/",
+      "expiresAt": ""
+    }
+  ],
+  "cases": [
+    {
+      "name": "anonymous visitor sees public post",
+      "visitor": { "tier": "public" },
+      "path": "/posts/welcome.md",
+      "allow": true
+    },
+    {
+      "name": "anonymous visitor denied friend post",
+      "visitor": { "tier": "public" },
+      "path": "/posts/austin-notes.md",
+      "allow": false
+    },
+    {
+      "name": "known visitor denied friend post",
+      "visitor": { "rootKey": "ed25519:KNOWN_ROOT", "tier": "known" },
+      "path": "/posts/austin-notes.md",
+      "allow": false
+    },
+    {
+      "name": "close visitor allowed friend post via tier ladder",
+      "visitor": { "rootKey": "ed25519:CLOSE_ROOT", "tier": "close" },
+      "path": "/posts/austin-notes.md",
+      "allow": true
+    },
+    {
+      "name": "known visitor in book-club circle allowed reading list",
+      "visitor": { "rootKey": "ed25519:CLUB_ROOT", "tier": "known", "circles": ["book-club"] },
+      "path": "/lists/reading-list.md",
+      "allow": true
+    },
+    {
+      "name": "active scoped AI grant allows reading list even at public tier",
+      "visitor": { "rootKey": "ed25519:BOOK_AI_ROOT", "tier": "public" },
+      "path": "/lists/reading-list.md",
+      "allow": true
+    },
+    {
+      "name": "expired scoped AI grant denied",
+      "visitor": { "rootKey": "ed25519:EXPIRED_AI_ROOT", "tier": "public" },
+      "path": "/lists/reading-list.md",
+      "allow": false
+    },
+    {
+      "name": "prefix grant covers child paths under /posts/",
+      "visitor": { "rootKey": "ed25519:PREFIX_AI_ROOT", "tier": "public" },
+      "path": "/posts/austin-notes.md",
+      "allow": true
+    },
+    {
+      "name": "host-owned DM thread allowed for participating peer rootKey",
+      "visitor": { "rootKey": "ed25519:BOB_ROOT", "tier": "known" },
+      "path": "/threads/dm-alice-bob.json",
+      "allow": true
+    },
+    {
+      "name": "host-owned DM thread denied even for close friend not in thread",
+      "visitor": { "rootKey": "ed25519:CLOSE_ROOT", "tier": "close" },
+      "path": "/threads/dm-alice-bob.json",
+      "allow": false
+    },
+    {
+      "name": "folder default denies /private/journal.md to close friend",
+      "visitor": { "rootKey": "ed25519:CLOSE_ROOT", "tier": "close" },
+      "path": "/private/journal.md",
+      "allow": false
+    },
+    {
+      "name": "owner always allowed /private/journal.md",
+      "visitor": { "isOwner": true, "tier": "owner" },
+      "path": "/private/journal.md",
+      "allow": true
+    },
+    {
+      "name": "unknown path with no ACL denies by default",
+      "visitor": { "rootKey": "ed25519:CLOSE_ROOT", "tier": "close" },
+      "path": "/unlisted/secret.md",
+      "allow": false
+    },
+    {
+      "name": "folder default allows /public/bio.md to anonymous visitor",
+      "visitor": { "tier": "public" },
+      "path": "/public/bio.md",
+      "allow": true
+    }
+  ]
+}
