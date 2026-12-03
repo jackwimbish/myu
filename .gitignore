@@ -1,0 +1,15 @@
+# Node / Vite
+desktop/node_modules/
+desktop/dist/
+
+# Rust / Tauri
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# Go / local data directories
+myu-data/
+*.db
+*.db-shm
+*.db-wal
+*.tar.gz
+.DS_Store

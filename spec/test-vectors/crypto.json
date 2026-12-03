@@ -11,6 +11,18 @@
     "canonical": "myu-device-v1\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=\nlaptop-1\ned25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=\n2026-12-01T00:00:00Z\n2027-12-01T00:00:00Z",
     "rootSig": "ed25519:Lq6fN8ewBCe270YyanlFxNrUJzXlcZOc2WZU4wxyRZvaG6dFBOnWJrU2j/n9xqLINFUTmlH1sZ/imFZQh1tyCQ=="
   },
+  "scopedDeviceKey": {
+    "keyId": "agent-cli-1",
+    "publicKey": "ed25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=",
+    "createdAt": "2026-12-01T00:00:00Z",
+    "expiresAt": "2027-12-01T00:00:00Z",
+    "scopes": [
+      "peer:visit",
+      "steward:draft"
+    ],
+    "canonical": "myu-device-v1\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=\nagent-cli-1\ned25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=\n2026-12-01T00:00:00Z\n2027-12-01T00:00:00Z\nscopes:peer:visit,steward:draft",
+    "rootSig": "ed25519:CBvNSOCnf84mfsxuON5XMnnx2hrTupup6/4a3yRh2+g7dF+j6MZdRRMQwQhDTrJdryb8Iilp/jLHBg0GsJdQBw=="
+  },
   "handleBinding": {
     "handle": "alice@myu.social",
     "endpoint": "https://myu.social/users/alice/myu",

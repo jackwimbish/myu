@@ -126,20 +126,94 @@ func VerifyHandleBinding(m Manifest) error {
 	return nil
 }
 
+// NormalizeScopes trims, lowercases, deduplicates, and sorts device scopes deterministically.
+func NormalizeScopes(scopes []string) []string {
+	if len(scopes) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(scopes))
+	out := make([]string, 0, len(scopes))
+	for _, s := range scopes {
+		norm := strings.ToLower(strings.TrimSpace(s))
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; !ok {
+			seen[norm] = struct{}{}
+			out = append(out, norm)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ValidateScopes verifies every scope is one of the known standard scopes.
+func ValidateScopes(scopes []string) ([]string, error) {
+	norm := NormalizeScopes(scopes)
+	for _, s := range norm {
+		switch s {
+		case ScopeOwnerAdmin, ScopeOwnerRead, ScopePeerVisit, ScopeStewardDraft:
+		default:
+			return nil, fmt.Errorf("unknown device scope %q", s)
+		}
+	}
+	return norm, nil
+}
+
+// EffectiveScopes returns a device key's effective scopes (empty defaults to [owner:admin]).
+func EffectiveScopes(scopes []string) []string {
+	norm := NormalizeScopes(scopes)
+	if len(norm) == 0 {
+		return []string{ScopeOwnerAdmin}
+	}
+	return norm
+}
+
+// HasScope returns true if the granted scopes satisfy requiredScope (owner:admin implies all).
+func HasScope(granted []string, requiredScope string) bool {
+	eff := EffectiveScopes(granted)
+	for _, s := range eff {
+		if s == ScopeOwnerAdmin || s == requiredScope {
+			return true
+		}
+	}
+	return false
+}
+
+// HasAnyScope returns true if granted scopes satisfy at least one of requiredScopes.
+func HasAnyScope(granted []string, requiredScopes ...string) bool {
+	for _, req := range requiredScopes {
+		if HasScope(granted, req) {
+			return true
+		}
+	}
+	return false
+}
+
+// DeviceHasScope checks whether dk is authorized for requiredScope.
+func DeviceHasScope(dk DeviceKey, requiredScope string) bool {
+	return HasScope(dk.Scopes, requiredScope)
+}
+
 // CanonicalDeviceCert builds the canonical string signed by rootKey for device rootSig.
 func CanonicalDeviceCert(rootKey string, dk DeviceKey) string {
-	return strings.Join([]string{
+	lines := []string{
 		"myu-device-v1",
 		strings.TrimSpace(rootKey),
 		strings.TrimSpace(dk.KeyID),
 		strings.TrimSpace(dk.PublicKey),
 		strings.TrimSpace(dk.CreatedAt),
 		strings.TrimSpace(dk.ExpiresAt),
-	}, "\n")
+	}
+	if normScopes := NormalizeScopes(dk.Scopes); len(normScopes) > 0 {
+		lines = append(lines, "scopes:"+strings.Join(normScopes, ","))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // SignDeviceCert signs a device key delegation certificate with rootPriv.
 func SignDeviceCert(rootPriv ed25519.PrivateKey, dk *DeviceKey) {
+	dk.Scopes = NormalizeScopes(dk.Scopes)
 	rootKey := EncodePublicKey(rootPriv.Public().(ed25519.PublicKey))
 	msg := CanonicalDeviceCert(rootKey, *dk)
 	dk.RootSig = EncodeSignature(ed25519.Sign(rootPriv, []byte(msg)))

@@ -74,53 +74,53 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /myu/view/{path...}", s.handleGetView)
 	s.mux.HandleFunc("POST /myu/interact", s.handleInteract)
 
-	// Separated Home-Node Owner API (/owner/...).
-	s.mux.HandleFunc("GET /owner/status", s.requireOwner(s.handleOwnerStatus))
-	s.mux.HandleFunc("GET /owner/docs", s.requireOwner(s.handleOwnerListDocs))
-	s.mux.HandleFunc("GET /owner/docs/{path...}", s.requireOwner(s.handleOwnerGetDoc))
-	s.mux.HandleFunc("PUT /owner/docs/{path...}", s.requireOwner(s.handleOwnerPutDoc))
-	s.mux.HandleFunc("DELETE /owner/docs/{path...}", s.requireOwner(s.handleOwnerDeleteDoc))
-	s.mux.HandleFunc("GET /owner/revisions/{path...}", s.requireOwner(s.handleOwnerRevisions))
-	s.mux.HandleFunc("POST /owner/assets", s.requireOwner(s.handleOwnerUploadAsset))
-	s.mux.HandleFunc("GET /owner/peers", s.requireOwner(s.handleOwnerListPeers))
-	s.mux.HandleFunc("PUT /owner/peers", s.requireOwner(s.handleOwnerUpsertPeer))
-	s.mux.HandleFunc("GET /owner/grants", s.requireOwner(s.handleOwnerListGrants))
-	s.mux.HandleFunc("POST /owner/grants", s.requireOwner(s.handleOwnerCreateGrant))
-	s.mux.HandleFunc("DELETE /owner/grants/{id}", s.requireOwner(s.handleOwnerDeleteGrant))
-	s.mux.HandleFunc("POST /owner/invites", s.requireOwner(s.handleOwnerCreateInvite))
-	s.mux.HandleFunc("GET /owner/knocks", s.requireOwner(s.handleOwnerListKnocks))
-	s.mux.HandleFunc("POST /owner/knocks/{id}", s.requireOwner(s.handleOwnerResolveKnock))
-	s.mux.HandleFunc("GET /owner/view", s.requireOwner(s.handleOwnerGetView))
-	s.mux.HandleFunc("PUT /owner/view", s.requireOwner(s.handleOwnerPutView))
-	s.mux.HandleFunc("GET /owner/preview", s.requireOwner(s.handleOwnerPreviewAs))
-	s.mux.HandleFunc("GET /owner/updates", s.requireOwner(s.handleOwnerListUpdates))
-	s.mux.HandleFunc("POST /owner/devices", s.requireOwner(s.handleOwnerRegisterDevice))
-	s.mux.HandleFunc("DELETE /owner/devices/{keyId}", s.requireOwner(s.handleOwnerRevokeDevice))
-	s.mux.HandleFunc("GET /owner/export", s.requireOwner(s.handleOwnerExportArchive))
-	s.mux.HandleFunc("PUT /owner/settings", s.requireOwner(s.handleOwnerUpdateSettings))
+	// Separated Home-Node Owner API (/owner/...), enforced by least-privilege device scopes.
+	s.mux.HandleFunc("GET /owner/status", s.requireOwnerScope(s.handleOwnerStatus, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("GET /owner/docs", s.requireOwnerScope(s.handleOwnerListDocs, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("GET /owner/docs/{path...}", s.requireOwnerScope(s.handleOwnerGetDoc, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("PUT /owner/docs/{path...}", s.requireOwnerScope(s.handleOwnerPutDoc, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("DELETE /owner/docs/{path...}", s.requireOwnerScope(s.handleOwnerDeleteDoc, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/revisions/{path...}", s.requireOwnerScope(s.handleOwnerRevisions, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("POST /owner/assets", s.requireOwnerScope(s.handleOwnerUploadAsset, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/peers", s.requireOwnerScope(s.handleOwnerListPeers, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("PUT /owner/peers", s.requireOwnerScope(s.handleOwnerUpsertPeer, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/grants", s.requireOwnerScope(s.handleOwnerListGrants, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("POST /owner/grants", s.requireOwnerScope(s.handleOwnerCreateGrant, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("DELETE /owner/grants/{id}", s.requireOwnerScope(s.handleOwnerDeleteGrant, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/invites", s.requireOwnerScope(s.handleOwnerCreateInvite, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/knocks", s.requireOwnerScope(s.handleOwnerListKnocks, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("POST /owner/knocks/{id}", s.requireOwnerScope(s.handleOwnerResolveKnock, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/view", s.requireOwnerScope(s.handleOwnerGetView, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("PUT /owner/view", s.requireOwnerScope(s.handleOwnerPutView, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/preview", s.requireOwnerScope(s.handleOwnerPreviewAs, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("GET /owner/updates", s.requireOwnerScope(s.handleOwnerListUpdates, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("POST /owner/devices", s.requireOwnerScope(s.handleOwnerRegisterDevice, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("DELETE /owner/devices/{keyId}", s.requireOwnerScope(s.handleOwnerRevokeDevice, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/export", s.requireOwnerScope(s.handleOwnerExportArchive, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("PUT /owner/settings", s.requireOwnerScope(s.handleOwnerUpdateSettings, myucore.ScopeOwnerAdmin))
 
-	// Steward Owner endpoints (if Steward is wired).
-	s.mux.HandleFunc("POST /owner/steward/chat", s.requireOwner(func(w http.ResponseWriter, r *http.Request) {
+	// Steward Owner endpoints (steward:draft can draft & propose, but ONLY owner:admin can approve/reject).
+	s.mux.HandleFunc("POST /owner/steward/chat", s.requireOwnerScope(func(w http.ResponseWriter, r *http.Request) {
 		if s.Steward == nil {
 			writeError(w, http.StatusNotImplemented, "steward not configured")
 			return
 		}
 		s.Steward.HandleChat(w, r)
-	}))
-	s.mux.HandleFunc("GET /owner/steward/proposals", s.requireOwner(func(w http.ResponseWriter, r *http.Request) {
+	}, myucore.ScopeStewardDraft))
+	s.mux.HandleFunc("GET /owner/steward/proposals", s.requireOwnerScope(func(w http.ResponseWriter, r *http.Request) {
 		if s.Steward == nil {
 			writeError(w, http.StatusNotImplemented, "steward not configured")
 			return
 		}
 		s.Steward.HandleListProposals(w, r)
-	}))
-	s.mux.HandleFunc("POST /owner/steward/proposals/{id}", s.requireOwner(func(w http.ResponseWriter, r *http.Request) {
+	}, myucore.ScopeOwnerRead, myucore.ScopeStewardDraft))
+	s.mux.HandleFunc("POST /owner/steward/proposals/{id}", s.requireOwnerScope(func(w http.ResponseWriter, r *http.Request) {
 		if s.Steward == nil {
 			writeError(w, http.StatusNotImplemented, "steward not configured")
 			return
 		}
 		s.Steward.HandleDecideProposal(w, r)
-	}))
+	}, myucore.ScopeOwnerAdmin))
 }
 
 // targetOrigin derives the canonical origin expected in X-Myu-Signature.
@@ -190,21 +190,28 @@ func (s *Server) authenticateVisitor(r *http.Request, body []byte) (myucore.Visi
 
 	if m.RootKey == cfg.RootKey {
 		return myucore.Visitor{
-			Handle:   m.Handle,
-			RootKey:  m.RootKey,
-			KeyID:    keyID,
-			Endpoint: m.Endpoint,
-			Tier:     myucore.TierOwner,
-			IsOwner:  true,
+			Handle:       m.Handle,
+			RootKey:      m.RootKey,
+			KeyID:        keyID,
+			Endpoint:     m.Endpoint,
+			Tier:         myucore.TierOwner,
+			DeviceScopes: myucore.EffectiveScopes(dk.Scopes),
+			IsOwner:      true,
 		}, nil
 	}
 
+	// External visitors MUST present a device key authorized with peer:visit (or owner:admin).
+	if !myucore.DeviceHasScope(dk, myucore.ScopePeerVisit) {
+		return myucore.Visitor{}, fmt.Errorf("device key %q lacks %q scope for external visits", keyID, myucore.ScopePeerVisit)
+	}
+
 	v := myucore.Visitor{
-		Handle:   m.Handle,
-		RootKey:  m.RootKey,
-		KeyID:    keyID,
-		Endpoint: m.Endpoint,
-		Tier:     myucore.TierPublic,
+		Handle:       m.Handle,
+		RootKey:      m.RootKey,
+		KeyID:        keyID,
+		Endpoint:     m.Endpoint,
+		Tier:         myucore.TierPublic,
+		DeviceScopes: myucore.EffectiveScopes(dk.Scopes),
 	}
 	if peer, ok, err := s.Store.GetPeer(r.Context(), m.RootKey); err == nil && ok {
 		v.Tier = peer.Tier
@@ -213,7 +220,7 @@ func (s *Server) authenticateVisitor(r *http.Request, body []byte) (myucore.Visi
 	return v, nil
 }
 
-func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) requireOwnerScope(next http.HandlerFunc, allowedScopes ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.Store.Config()
 		auth := r.Header.Get("Authorization")
@@ -224,7 +231,7 @@ func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		// Alternatively allow owner signed device requests.
+		// Alternatively allow owner signed device requests that satisfy at least one allowed scope.
 		if r.Header.Get(myucore.HeaderActor) != "" {
 			body, err := readBodyLimited(r, 4<<20)
 			if err != nil {
@@ -234,7 +241,11 @@ func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
 			r.Body = io.NopCloser(bytes.NewReader(body))
 			v, err := s.authenticateVisitor(r, body)
 			if err == nil && v.IsOwner {
-				next(w, r)
+				if myucore.HasAnyScope(v.DeviceScopes, allowedScopes...) {
+					next(w, r)
+					return
+				}
+				writeError(w, http.StatusForbidden, fmt.Sprintf("device key %q lacks required scope (%s)", v.KeyID, strings.Join(allowedScopes, " or ")))
 				return
 			}
 		}

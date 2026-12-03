@@ -1,0 +1,125 @@
+import React, { useState } from "react";
+
+export type PendingModal =
+  | { kind: "identify"; handle: string }
+  | { kind: "grant"; handle: string; rootKey: string; path: string; reason: string; expires?: string }
+  | { kind: "knock"; handle: string; endpoint: string }
+  | { kind: "externalOrigins"; handle: string; origins: string[] };
+
+interface ApprovalModalProps {
+  modal: PendingModal | null;
+  onCancel: () => void;
+  onConfirmIdentify: () => void;
+  onConfirmGrant: (path: string, expires?: string) => void;
+  onConfirmKnock: (note: string) => void;
+  onConfirmExternalOrigins: () => void;
+}
+
+/**
+ * Native browser-controlled permission modal. Untrusted node UIs cannot spoof
+ * identity disclosure, read grants, knocks, or CSP origin relaxations.
+ */
+export const ApprovalModal: React.FC<ApprovalModalProps> = ({
+  modal,
+  onCancel,
+  onConfirmIdentify,
+  onConfirmGrant,
+  onConfirmKnock,
+  onConfirmExternalOrigins,
+}) => {
+  const [note, setNote] = useState("");
+
+  if (!modal) return null;
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true">
+      <div className="modal-card">
+        <div className="badge badge-green" style={{ marginBottom: 10 }}>
+          myu Trusted Browser Confirmation
+        </div>
+
+        {modal.kind === "identify" && (
+          <>
+            <h3 style={{ margin: "0 0 8px" }}>Identify yourself to {modal.handle}?</h3>
+            <p className="muted">
+              This will send Ed25519-signed identity headers from your desktop device key so{" "}
+              <strong className="mono">{modal.handle}</strong> can reveal content matching your
+              trust tier.
+            </p>
+            <div className="modal-actions">
+              <button className="btn" onClick={onCancel}>Stay Anonymous</button>
+              <button className="btn btn-primary" onClick={onConfirmIdentify}>Identify as Me</button>
+            </div>
+          </>
+        )}
+
+        {modal.kind === "grant" && (
+          <>
+            <h3 style={{ margin: "0 0 8px" }}>Grant scoped read access?</h3>
+            <p className="muted">
+              <strong className="mono">{modal.handle}</strong> is requesting revocable read access
+              to a path on your Home Node:
+            </p>
+            <div className="diff-box">
+              {`PEER:    ${modal.handle}\nROOTKEY: ${modal.rootKey.slice(0, 28)}...\nPATH:    ${modal.path}\nREASON:  ${modal.reason || "(none provided)"}\nEXPIRES: ${modal.expires || "until revoked"}`}
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={onCancel}>Deny</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => onConfirmGrant(modal.path, modal.expires)}
+              >
+                Grant Read Access
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal.kind === "knock" && (
+          <>
+            <h3 style={{ margin: "0 0 8px" }}>Knock on {modal.handle}</h3>
+            <p className="muted">
+              Send a signed intro note. If mutual friends vouch for you in their{" "}
+              <code>links.json</code>, your knock will carry their vouch badges automatically.
+            </p>
+            <textarea
+              className="textarea"
+              placeholder="Hi! We met at the Austin meetup..."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <div className="modal-actions">
+              <button className="btn" onClick={onCancel}>Cancel</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  onConfirmKnock(note || "Hello from myu!");
+                  setNote("");
+                }}
+              >
+                Send Signed Knock
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal.kind === "externalOrigins" && (
+          <>
+            <h3 style={{ margin: "0 0 8px" }}>Allow external origins for {modal.handle}?</h3>
+            <p className="muted">
+              By default, sandboxed views block all third-party network loads (<code>connect-src 'none'</code>).
+              Opting in allows this node's sandboxed iframe to load styles/media/scripts from:
+            </p>
+            <div className="diff-box">{modal.origins.join("\n")}</div>
+            <div className="modal-actions">
+              <button className="btn" onClick={onCancel}>Keep Strict CSP</button>
+              <button className="btn btn-primary" onClick={onConfirmExternalOrigins}>
+                Allow for This Session
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

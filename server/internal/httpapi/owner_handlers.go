@@ -420,6 +420,12 @@ func (s *Server) handleOwnerRegisterDevice(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "keyId and publicKey required")
 		return
 	}
+	normScopes, err := myucore.ValidateScopes(dk.Scopes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	dk.Scopes = normScopes
 	if dk.CreatedAt == "" {
 		dk.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	}

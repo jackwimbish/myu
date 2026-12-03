@@ -42,9 +42,18 @@ myu-device-v1
 <device-public-key-string>
 <created-at-rfc3339>
 <expires-at-rfc3339-or-empty>
+[scopes:<comma-separated-sorted-lowercase-scopes>]
 ```
 
-External nodes MUST verify both the device key's `rootSig` against `rootKey` (and `expiresAt` if non-empty) AND the HTTP request's `X-Myu-Signature` against the device's `publicKey`.
+- The 7th line (`scopes:...`) is included if and only if the certificate specifies one or more `scopes`. When omitted, the certificate defaults to `["owner:admin"]` (full owner & peer authority).
+- Because `scopes` are covered by `rootSig`, tampering with or stripping `scopes` from a manifest invalidates the signature.
+- Standard scope identifiers:
+  - `owner:admin` — Full Home Node owner control (mutations, approvals, device management, archive export) and external peer visits (implies all scopes).
+  - `owner:read` — Read-only access to Home Node owner APIs (docs, revisions, peers, knocks, grants, preview, updates, proposals; excludes `/owner/export`).
+  - `peer:visit` — Authorized to sign requests to external nodes (`GET /myu/*`, `POST /myu/interact`) as this actor.
+  - `steward:draft` — Authorized to invoke `POST /owner/steward/chat` (drafting under `/private/*`, read-only knock summarization, and creating pending approval proposals) and list proposals, without authority to approve proposals.
+
+External nodes MUST verify both the device key's `rootSig` against `rootKey` (including `expiresAt` if non-empty and the `peer:visit` scope) AND the HTTP request's `X-Myu-Signature` against the device's `publicKey`.
 
 ## 3. Canonical HTTP Request Signing
 

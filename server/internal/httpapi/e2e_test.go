@@ -508,4 +508,102 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 			t.Fatalf("expected revoked laptop-2 to fail with 401, got %d", resp2.StatusCode)
 		}
 	})
+
+	// 9. Scoped Device Keys: least-privilege delegation for headless agents.
+	t.Run("ScopedDeviceKeyDelegation", func(t *testing.T) {
+		// Enroll a Steward-only drafting agent key on Bob's node (cannot approve proposals or visit peers).
+		draftPub, draftPriv, _ := myucore.GenerateKeypair()
+		draftBody, _ := json.Marshal(myucore.DeviceKey{
+			KeyID:     "agent-drafter",
+			PublicKey: myucore.EncodePublicKey(draftPub),
+			Scopes:    []string{myucore.ScopeStewardDraft},
+		})
+		enr1 := doOwner(t, client, bobStore, http.MethodPost, "https://bob.dev/owner/devices", draftBody)
+		enr1.Body.Close()
+		if enr1.StatusCode != http.StatusCreated {
+			t.Fatalf("enroll agent-drafter status %d", enr1.StatusCode)
+		}
+
+		// agent-drafter CAN propose a publish via Steward chat.
+		propBytes := []byte(`{"intent":"propose_publish","args":{"path":"/posts/agent-note.md","body":"Drafted by agent","minTier":"public"}}`)
+		reqProp, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/steward/chat", bytes.NewReader(propBytes))
+		_ = myucore.SignHTTPRequest(reqProp, "bob.dev", "agent-drafter", draftPriv, propBytes, time.Now().UTC(), "")
+		respProp, err := client.Do(reqProp)
+		if err != nil || respProp.StatusCode != http.StatusAccepted {
+			t.Fatalf("expected agent-drafter Steward proposal 202, got resp=%v err=%v", respProp, err)
+		}
+		var propOut struct {
+			Proposal store.StewardProposal `json:"proposal"`
+		}
+		_ = json.NewDecoder(respProp.Body).Decode(&propOut)
+		respProp.Body.Close()
+
+		// agent-drafter CANNOT self-approve its own proposal (requires owner:admin -> 403).
+		apprBytes := []byte(`{"decision":"approved"}`)
+		reqAppr, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/steward/proposals/"+propOut.Proposal.ID, bytes.NewReader(apprBytes))
+		_ = myucore.SignHTTPRequest(reqAppr, "bob.dev", "agent-drafter", draftPriv, apprBytes, time.Now().UTC(), "")
+		respAppr, _ := client.Do(reqAppr)
+		respAppr.Body.Close()
+		if respAppr.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected agent-drafter self-approval rejected with 403, got %d", respAppr.StatusCode)
+		}
+
+		// agent-drafter CANNOT directly write docs or export archive (403).
+		putBytes := []byte(`{"body":"bypass","acl":{"minTier":"public"}}`)
+		reqPut, _ := http.NewRequest(http.MethodPut, "https://bob.dev/owner/docs/posts/bypass.md", bytes.NewReader(putBytes))
+		_ = myucore.SignHTTPRequest(reqPut, "bob.dev", "agent-drafter", draftPriv, putBytes, time.Now().UTC(), "")
+		respPut, _ := client.Do(reqPut)
+		respPut.Body.Close()
+		if respPut.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected agent-drafter direct PUT rejected with 403, got %d", respPut.StatusCode)
+		}
+
+		// agent-drafter CANNOT visit external peer Alice (lacks peer:visit -> 401).
+		reqExt, _ := http.NewRequest(http.MethodGet, "https://alice.dev/myu/docs/posts/secret-coffee.md", nil)
+		_ = myucore.SignHTTPRequest(reqExt, "bob.dev", "agent-drafter", draftPriv, nil, time.Now().UTC(), "")
+		respExt, _ := client.Do(reqExt)
+		respExt.Body.Close()
+		if respExt.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected agent-drafter external visit rejected with 401, got %d", respExt.StatusCode)
+		}
+
+		// Now enroll a reader+visitor agent key (["owner:read", "peer:visit"]).
+		visPub, visPriv, _ := myucore.GenerateKeypair()
+		visBody, _ := json.Marshal(myucore.DeviceKey{
+			KeyID:     "agent-scout",
+			PublicKey: myucore.EncodePublicKey(visPub),
+			Scopes:    []string{myucore.ScopeOwnerRead, myucore.ScopePeerVisit},
+		})
+		enr2 := doOwner(t, client, bobStore, http.MethodPost, "https://bob.dev/owner/devices", visBody)
+		enr2.Body.Close()
+		if enr2.StatusCode != http.StatusCreated {
+			t.Fatalf("enroll agent-scout status %d", enr2.StatusCode)
+		}
+
+		// agent-scout CAN visit Alice (has peer:visit) and read Bob's /owner/status (has owner:read).
+		reqVisit, _ := http.NewRequest(http.MethodGet, "https://alice.dev/myu/docs/posts/secret-coffee.md", nil)
+		_ = myucore.SignHTTPRequest(reqVisit, "bob.dev", "agent-scout", visPriv, nil, time.Now().UTC(), "")
+		respVisit, _ := client.Do(reqVisit)
+		respVisit.Body.Close()
+		if respVisit.StatusCode != http.StatusOK {
+			t.Fatalf("expected agent-scout external visit 200, got %d", respVisit.StatusCode)
+		}
+
+		reqRead, _ := http.NewRequest(http.MethodGet, "https://bob.dev/owner/status", nil)
+		_ = myucore.SignHTTPRequest(reqRead, "bob.dev", "agent-scout", visPriv, nil, time.Now().UTC(), "")
+		respRead, _ := client.Do(reqRead)
+		respRead.Body.Close()
+		if respRead.StatusCode != http.StatusOK {
+			t.Fatalf("expected agent-scout /owner/status 200, got %d", respRead.StatusCode)
+		}
+
+		// agent-scout CANNOT export Bob's private archive (requires owner:admin -> 403).
+		reqExp, _ := http.NewRequest(http.MethodGet, "https://bob.dev/owner/export", nil)
+		_ = myucore.SignHTTPRequest(reqExp, "bob.dev", "agent-scout", visPriv, nil, time.Now().UTC(), "")
+		respExp, _ := client.Do(reqExp)
+		respExp.Body.Close()
+		if respExp.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected agent-scout /owner/export rejected with 403, got %d", respExp.StatusCode)
+		}
+	})
 }

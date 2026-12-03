@@ -105,8 +105,8 @@ func (s *Service) handleInteract(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		dk, err := myucore.FindVerifiedDeviceKey(m, r.Header.Get(myucore.HeaderKeyID), time.Now().UTC())
-		if err != nil {
-			http.Error(w, "invalid device cert", http.StatusUnauthorized)
+		if err != nil || !myucore.DeviceHasScope(dk, myucore.ScopePeerVisit) {
+			http.Error(w, "invalid or unscoped device cert", http.StatusUnauthorized)
 			return
 		}
 		pub, _ := myucore.DecodePublicKey(dk.PublicKey)

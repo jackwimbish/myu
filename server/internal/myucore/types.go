@@ -49,13 +49,22 @@ type Manifest struct {
 	Capabilities []Capability `json:"capabilities,omitempty"`
 }
 
+// Standard device key scopes for least-privilege agent & device delegation.
+const (
+	ScopeOwnerAdmin   = "owner:admin"
+	ScopeOwnerRead    = "owner:read"
+	ScopePeerVisit    = "peer:visit"
+	ScopeStewardDraft = "steward:draft"
+)
+
 // DeviceKey is a root-signed per-device Ed25519 certificate.
 type DeviceKey struct {
-	KeyID     string `json:"keyId"`
-	PublicKey string `json:"publicKey"`
-	CreatedAt string `json:"createdAt"`
-	ExpiresAt string `json:"expiresAt,omitempty"`
-	RootSig   string `json:"rootSig"`
+	KeyID     string   `json:"keyId"`
+	PublicKey string   `json:"publicKey"`
+	CreatedAt string   `json:"createdAt"`
+	ExpiresAt string   `json:"expiresAt,omitempty"`
+	Scopes    []string `json:"scopes,omitempty"`
+	RootSig   string   `json:"rootSig"`
 }
 
 // Capability describes a structured action exposed via POST /interact.
@@ -91,14 +100,15 @@ type ScopedGrant struct {
 
 // Visitor represents the authenticated (or anonymous) caller evaluated by ACLs.
 type Visitor struct {
-	Handle    string   `json:"handle,omitempty"`
-	RootKey   string   `json:"rootKey,omitempty"`
-	KeyID     string   `json:"keyId,omitempty"`
-	Endpoint  string   `json:"endpoint,omitempty"`
-	Tier      Tier     `json:"tier"`
-	Circles   []string `json:"circles,omitempty"`
-	IsOwner   bool     `json:"isOwner,omitempty"`
-	Anonymous bool     `json:"anonymous,omitempty"`
+	Handle       string   `json:"handle,omitempty"`
+	RootKey      string   `json:"rootKey,omitempty"`
+	KeyID        string   `json:"keyId,omitempty"`
+	Endpoint     string   `json:"endpoint,omitempty"`
+	Tier         Tier     `json:"tier"`
+	Circles      []string `json:"circles,omitempty"`
+	DeviceScopes []string `json:"deviceScopes,omitempty"`
+	IsOwner      bool     `json:"isOwner,omitempty"`
+	Anonymous    bool     `json:"anonymous,omitempty"`
 }
 
 // Doc is the standard JSON envelope for GET /docs/:path.

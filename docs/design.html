@@ -454,6 +454,7 @@
         <li>External nodes verify <em>both</em> the request's device signature and that the device key's <code>rootSig</code> was validly signed by <code>rootKey</code>—preventing a compromised host or DNS hijack from silently injecting rogue device keys.</li>
         <li><strong>Custody Modes (Custodial Default + Self-Sovereign Upgrade):</strong> Hosted <code>user@host</code> accounts default to custodial <code>rootKey</code> management for frictionless email-like onboarding, with a built-in upgrade path to export or rotate to an offline/passkey-held <code>rootKey</code>. Standalone self-hosted nodes (<code>jack.dev</code>) control their own <code>rootKey</code> directly. Because <code>rootSig</code> is identical on the wire in both modes, external nodes verify them uniformly.</li>
         <li>Compromised or lost devices can be revoked individually by removing them from the manifest without resetting relationships or copying private keys across devices.</li>
+        <li><strong>Scoped Device Keys (Planned Extension for Delegated Agents):</strong> Device certificates may optionally carry a root-signed <code>scopes</code> list (e.g., <code>["peer:visit", "steward:draft"]</code> vs. <code>["owner:admin"]</code>) so owners can issue least-privilege keys to external CLI/coding agents that can browse nodes, draft under <code>/private/*</code>, and create Steward approval proposals without gaining authority to self-approve trust, grant, or publish changes.</li>
       </ul>
 
       <h4>1.3 Visit Handshake, Replay Defense &amp; SSRF Protection</h4>
@@ -658,10 +659,11 @@
         <li><strong>Real HTTP CSP with Opt-In External Resources:</strong> Sandboxed views are served by the desktop browser's local sandbox protocol handler with strict default HTTP <code>Content-Security-Policy</code> headers (<code>default-src 'none'; connect-src 'none'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) so unknown nodes can never leak visitor IPs or load third-party trackers silently. Nodes may declare external origins (CDNs, fonts, media embeds) in their view manifest; the browser exposes click-to-load safe embeds or a native chrome opt-in ("Allow external resources for this node" — per-session or remembered) that selectively relaxes CSP for trusted nodes.</li>
       </ul>
 
-      <h4>3.4 Hybrid Client Architecture (Desktop-First + Public HTML Fallback)</h4>
+      <h4>3.4 Hybrid Client Architecture (Desktop-First + Public HTML Fallback + Headless Agent Access)</h4>
       <ul>
-        <li><strong>Privileged Desktop Browser (Primary):</strong> A desktop app (Tauri/Electron) is the flagship <code>myu</code> experience—providing OS Keychain device key storage, direct cross-origin requests with no CORS friction, true anonymous browsing, custom <code>myu-sandbox://</code> HTTP CSP + authenticated media proxying, and the full Steward / "Preview As" workspace.</li>
+        <li><strong>Privileged Desktop Browser (Primary):</strong> A desktop app (Tauri) is the flagship human <code>myu</code> experience—providing OS Keychain device key storage, direct cross-origin requests with no CORS friction, true anonymous browsing, custom <code>myu-sandbox://</code> HTTP CSP + authenticated media proxying, and the full Steward / "Preview As" workspace.</li>
         <li><strong>Lightweight Public HTML Fallback:</strong> Nodes optionally render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) so links shared on the open web work instantly with zero install, paired with an <em>Open in myu</em> deep link (<code>myu://jack.dev</code>) to unlock identified tiers, interactive widgets, and full desktop capabilities.</li>
+        <li><strong>Headless Agent Access (<code>myu-cli</code> &amp; MCP Server):</strong> Agents never need the desktop browser—they speak the stateless Ed25519 HTTP/JSON/Markdown protocol directly (either as autonomous <code>kind: "agent"</code> nodes or via delegated, revocable scoped device keys). A thin <code>myu-cli</code> and MCP server wrapper exposes browsing (<code>GET /docs</code>), capability discovery (<code>myu.json</code>), and interactions (<code>POST /interact</code>) so any external LLM agent or script can participate natively with zero boilerplate.</li>
       </ul>
     </section>
 
@@ -742,7 +744,7 @@
     </section>
 
     <section id="prototype">
-      <h3>v0 Prototype Plan <span class="badge badge-upcoming">Ready to Build</span></h3>
+      <h3>v0 Prototype Plan &amp; Next Milestones <span class="badge badge-decided">v0 Built</span></h3>
       <p>
         Concrete v0 stack (<strong>Go + SQLite</strong> Home Node server + <strong>Tauri/TypeScript</strong> desktop
         browser) and build order—designed so the full end-to-end loop (human node + external AI service node +
@@ -751,8 +753,9 @@
       <ol>
         <li><strong>Protocol Spec &amp; Cross-Language Golden Test Vectors (<code>spec/</code>):</strong> Canonical JSON schemas and shared test vectors (handle parsing, Ed25519 root/device cert signatures, canonical HTTP request signing with query &amp; POST nonces, and semantic-path ACL evaluation) verified identically across Go, Rust, and TypeScript.</li>
         <li><strong>Reference Home Node Server (<code>server/</code> — Go + SQLite):</strong> Single-binary Go daemon (<code>myud</code>) backed by pure-Go SQLite inside a single portable node directory (with archive export/import), addressable revision snapshots, SSRF-safe <code>net.Dialer.Control</code> manifest resolver, 5-endpoint Peer Node Protocol + Owner API, host-owned DM/chat threads, <code>subscribe</code>/targeted <code>ping</code>, mutual-vouch knock enrichment, lightweight public HTML fallback (<code>html/template</code>), and home-node hosted Steward agent with deterministic 1-click approval cards.</li>
-        <li><strong>Reference External AI Service Node (<code>examples/</code>):</strong> Standalone &lt;100-line external HTTP service (e.g., a Book Curator or Directory node) demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
+        <li><strong>Reference External AI Service Node (<code>server/examples/bookcurator/</code>):</strong> Standalone external HTTP service demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
         <li><strong><code>myu</code> Desktop Browser Client (<code>desktop/</code> — Tauri + React/TypeScript):</strong> Privileged Tauri desktop app (Rust shell for OS Keychain device keys, direct non-CORS HTTP, and <code>myu-sandbox://</code> custom protocol handler for real HTTP CSP + authenticated <code>/assets/:id</code> media proxy) + React/TS workspace (left rail, trusted chrome, Layered View renderer with opt-in external origins, "Preview As" lens, mutual-vouch knock cards, and Steward drawer).</li>
+        <li><strong>Next — Scoped Device Keys &amp; Headless Agent Tooling (<code>myu-cli</code> / MCP Server):</strong> Add optional root-signed <code>scopes</code> to <code>DeviceKey</code> certificates (separating <code>peer:visit</code> / <code>steward:draft</code> from <code>owner:admin</code>) and ship a thin Go <code>myu-cli</code> + MCP server so external LLM agents and scripts can interact with any <code>myu</code> node headlessly without the desktop client.</li>
       </ol>
     </section>
 
@@ -856,6 +859,11 @@
             <td>2026-12-02</td>
             <td>v0 Stack &amp; Urbit-Inspired Refinements</td>
             <td>Selected <strong>Go + SQLite</strong> (single-binary <code>myud</code>) + <strong>Tauri/TypeScript</strong> desktop client + cross-language golden test vectors (<code>spec/</code>). Added: single-directory portable node archive (export/import), explicit <code>subscribe</code>/<code>unsubscribe</code> for targeted data-free <code>ping</code>s, pure read-only <code>GET</code> semantics with addressable revisions (<code>?rev=N</code>), and visible mutual-vouch badges on incoming knocks.</td>
+          </tr>
+          <tr>
+            <td>2026-12-02</td>
+            <td>Headless Agent Access &amp; Scoped Device Keys</td>
+            <td>Documented first-class headless agent access without the desktop browser, planned root-signed <code>scopes</code> on <code>DeviceKey</code> certificates (least-privilege agent delegation vs. <code>owner:admin</code>), and a thin <code>myu-cli</code> + MCP server wrapper as the next milestone after v0.</td>
           </tr>
         </tbody>
       </table>

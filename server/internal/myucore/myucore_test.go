@@ -109,6 +109,15 @@ type cryptoVectorFile struct {
 		Canonical string `json:"canonical"`
 		RootSig   string `json:"rootSig"`
 	} `json:"deviceKey"`
+	ScopedDeviceKey struct {
+		KeyID     string   `json:"keyId"`
+		PublicKey string   `json:"publicKey"`
+		CreatedAt string   `json:"createdAt"`
+		ExpiresAt string   `json:"expiresAt"`
+		Scopes    []string `json:"scopes"`
+		Canonical string   `json:"canonical"`
+		RootSig   string   `json:"rootSig"`
+	} `json:"scopedDeviceKey"`
 	HandleBinding struct {
 		Handle    string `json:"handle"`
 		Endpoint  string `json:"endpoint"`
@@ -194,6 +203,39 @@ func TestCryptoGoldenVectors(t *testing.T) {
 	checkTime := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	if err := VerifyDeviceCert(vec.RootKey, dk, checkTime); err != nil {
 		t.Fatalf("VerifyDeviceCert: %v", err)
+	}
+	if !DeviceHasScope(dk, ScopeOwnerAdmin) {
+		t.Fatalf("expected unscoped device cert to default to owner:admin")
+	}
+
+	// Verify scoped device delegation cert + tamper rejection.
+	sdk := DeviceKey{
+		KeyID:     vec.ScopedDeviceKey.KeyID,
+		PublicKey: vec.ScopedDeviceKey.PublicKey,
+		CreatedAt: vec.ScopedDeviceKey.CreatedAt,
+		ExpiresAt: vec.ScopedDeviceKey.ExpiresAt,
+		Scopes:    vec.ScopedDeviceKey.Scopes,
+		RootSig:   vec.ScopedDeviceKey.RootSig,
+	}
+	if got := CanonicalDeviceCert(vec.RootKey, sdk); got != vec.ScopedDeviceKey.Canonical {
+		t.Fatalf("scoped device cert canonical mismatch:\ngot:  %q\nwant: %q", got, vec.ScopedDeviceKey.Canonical)
+	}
+	if err := VerifyDeviceCert(vec.RootKey, sdk, checkTime); err != nil {
+		t.Fatalf("VerifyDeviceCert(scoped): %v", err)
+	}
+	if DeviceHasScope(sdk, ScopeOwnerAdmin) || !DeviceHasScope(sdk, ScopePeerVisit) || !DeviceHasScope(sdk, ScopeStewardDraft) {
+		t.Fatalf("unexpected scope evaluation for scoped device cert: %v", sdk.Scopes)
+	}
+	// Stripping scopes to escalate to owner:admin MUST fail signature verification.
+	tampered := sdk
+	tampered.Scopes = nil
+	if err := VerifyDeviceCert(vec.RootKey, tampered, checkTime); err == nil {
+		t.Fatalf("expected stripping scopes to invalidate rootSig")
+	}
+	// Adding owner:admin MUST fail signature verification.
+	tampered.Scopes = append([]string{ScopeOwnerAdmin}, sdk.Scopes...)
+	if err := VerifyDeviceCert(vec.RootKey, tampered, checkTime); err == nil {
+		t.Fatalf("expected adding owner:admin scope to invalidate rootSig")
 	}
 
 	// Verify HTTP request vectors + replay protection.
@@ -322,6 +364,22 @@ func generateCryptoVectors(outPath string) error {
 	vec.DeviceKey.ExpiresAt = dk.ExpiresAt
 	vec.DeviceKey.Canonical = dkCanon
 	vec.DeviceKey.RootSig = dk.RootSig
+
+	sdk := DeviceKey{
+		KeyID:     "agent-cli-1",
+		PublicKey: devKeyStr,
+		CreatedAt: "2026-12-01T00:00:00Z",
+		ExpiresAt: "2027-12-01T00:00:00Z",
+		Scopes:    []string{ScopeStewardDraft, ScopePeerVisit}, // intentionally unsorted to test canonical sorting
+	}
+	SignDeviceCert(rootPriv, &sdk)
+	vec.ScopedDeviceKey.KeyID = sdk.KeyID
+	vec.ScopedDeviceKey.PublicKey = sdk.PublicKey
+	vec.ScopedDeviceKey.CreatedAt = sdk.CreatedAt
+	vec.ScopedDeviceKey.ExpiresAt = sdk.ExpiresAt
+	vec.ScopedDeviceKey.Scopes = sdk.Scopes
+	vec.ScopedDeviceKey.Canonical = CanonicalDeviceCert(rootKey, sdk)
+	vec.ScopedDeviceKey.RootSig = sdk.RootSig
 
 	vec.HandleBinding.Handle = handle
 	vec.HandleBinding.Endpoint = endpoint
