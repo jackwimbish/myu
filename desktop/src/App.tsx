@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  enrollDeviceWithHomeNode,
   getDeviceIdentity,
   getHomeNodeConfig,
   interactNode,
@@ -15,13 +16,14 @@ import type {
   DeviceIdentity,
   HomeNodeSession,
   Manifest,
+  PeerRecord,
   ScopedGrant,
   ViewResponse,
 } from "./protocol/types";
 
 type ActiveTab = "browse" | "my-node" | "connections" | "updates" | "settings";
 
-const STARTER_BOOKMARKS = [
+const DEFAULT_BOOKMARKS = [
   { label: "Local Home Node", handle: "localhost:8080" },
   { label: "Book Curator AI", handle: "localhost:8090" },
 ];
@@ -32,13 +34,15 @@ export const App: React.FC = () => {
   const [stewardOpen, setStewardOpen] = useState(true);
 
   const [session, setSession] = useState<HomeNodeSession>({
-    handle: "localhost:8080",
-    baseUrl: "http://127.0.0.1:8080",
+    handle: "",
+    baseUrl: "",
     ownerToken: "",
-    allowLocalHttp: true,
+    allowLocalHttp: false,
+    pinnedNodes: DEFAULT_BOOKMARKS,
   });
   const [deviceIdentity, setDeviceIdentity] = useState<DeviceIdentity | null>(null);
   const [activeGrants, setActiveGrants] = useState<ScopedGrant[]>([]);
+  const [connectedPeers, setConnectedPeers] = useState<PeerRecord[]>([]);
 
   // Active visited external node state
   const [manifest, setManifest] = useState<Manifest | null>(null);
@@ -49,21 +53,48 @@ export const App: React.FC = () => {
   const [allowedOriginsByNode, setAllowedOriginsByNode] = useState<Record<string, string[]>>({});
   const [pendingModal, setPendingModal] = useState<PendingModal | null>(null);
 
-  const refreshGrants = async (tok?: string) => {
+  const refreshRelationships = async (tok?: string) => {
     if (!(tok ?? session.ownerToken)) return;
     try {
-      const res = await ownerRequest<{ grants: ScopedGrant[] }>("GET", "/owner/grants");
-      setActiveGrants(res.grants ?? []);
+      const [gRes, pRes] = await Promise.all([
+        ownerRequest<{ grants: ScopedGrant[] }>("GET", "/owner/grants"),
+        ownerRequest<{ peers: PeerRecord[] }>("GET", "/owner/peers"),
+      ]);
+      setActiveGrants(gRes.grants ?? []);
+      setConnectedPeers(pRes.peers ?? []);
     } catch {
       // ignore if home node offline
     }
   };
 
+  const shouldAutoIdentify = (targetHandle: string): boolean => {
+    if (!session.ownerToken) return false;
+    const norm = targetHandle.trim().toLowerCase().replace(/^myu:\/\//, "").replace(/\/$/, "");
+    if (!norm) return false;
+    if (session.handle && session.handle.toLowerCase() === norm) return true;
+    const now = Date.now();
+    const hasActiveGrant = activeGrants.some((g) => {
+      if ((g.handle ?? "").toLowerCase() !== norm) return false;
+      if (g.expiresAt && !Number.isNaN(Date.parse(g.expiresAt)) && Date.parse(g.expiresAt) < now) {
+        return false;
+      }
+      return true;
+    });
+    if (hasActiveGrant) return true;
+    return connectedPeers.some(
+      (p) => p.handle.toLowerCase() === norm && (p.tier !== "public" || (p.circles?.length ?? 0) > 0)
+    );
+  };
+
   useEffect(() => {
     void getDeviceIdentity().then(setDeviceIdentity);
-    void getHomeNodeConfig().then((cfg) => {
+    void getHomeNodeConfig().then(async (cfg) => {
       setSession(cfg);
-      if (cfg.ownerToken) void refreshGrants(cfg.ownerToken);
+      if (cfg.ownerToken) {
+        // Automatically ensure desktop-1 is enrolled on the Home Node from ~/.myu/desktop.json.
+        await enrollDeviceWithHomeNode().catch(() => {});
+        await refreshRelationships(cfg.ownerToken);
+      }
     });
   }, []);
 
@@ -94,8 +125,8 @@ export const App: React.FC = () => {
     setAddress(handle);
     setLoading(true);
     try {
-      // Anonymous by default unless explicitly opted in.
-      const shouldIdentify = forceIdentify ?? false;
+      // Auto-identify to own Home Node, connected peers, and nodes with active grants; anonymous by default otherwise.
+      const shouldIdentify = forceIdentify ?? shouldAutoIdentify(handle);
       const res = await visitNode(handle, undefined, shouldIdentify);
       setManifest(res.manifest);
       setView(res.view);
@@ -163,13 +194,16 @@ export const App: React.FC = () => {
             className={`rail-btn ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
-            <span>Home Node &amp; Keys</span>
+            <span>Devices &amp; Keys</span>
           </button>
         </div>
 
         <div>
           <div className="rail-group-title">Pinned Nodes</div>
-          {STARTER_BOOKMARKS.map((bm) => (
+          {(session.pinnedNodes && session.pinnedNodes.length > 0
+            ? session.pinnedNodes
+            : DEFAULT_BOOKMARKS
+          ).map((bm) => (
             <button
               key={bm.handle}
               className="rail-btn"
@@ -258,6 +292,16 @@ export const App: React.FC = () => {
                 <div className="card" style={{ borderColor: "var(--red)" }}>
                   <strong>Unable to load node</strong>
                   <p className="muted" style={{ marginTop: 4 }}>{visitError}</p>
+                  {visitError.includes("not found in manifest") && (
+                    <div style={{ marginTop: 10 }}>
+                      <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => setTab("settings")}
+                      >
+                        Open Devices &amp; Keys to Reload Config
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -265,9 +309,9 @@ export const App: React.FC = () => {
                 <div className="card">
                   <h3>Welcome to myu</h3>
                   <p className="muted">
-                    Enter any handle above (like <code>localhost:8080</code> or{" "}
-                    <code>localhost:8090</code>) to visit anonymously by default, or configure your
-                    local <code>myud</code> Home Node under <strong>Home Node &amp; Keys</strong>.
+                    Enter any handle above (like <code>alice.dev</code> or{" "}
+                    <code>localhost:8090</code>) to visit anonymously by default. Your Home Node
+                    is configured via <code>{session.configPath || "~/.myu/desktop.json"}</code>.
                   </p>
                 </div>
               )}
@@ -305,10 +349,10 @@ export const App: React.FC = () => {
               deviceIdentity={deviceIdentity}
               onSessionSaved={(s) => {
                 setSession(s);
-                void refreshGrants(s.ownerToken);
+                void refreshRelationships(s.ownerToken);
               }}
               onNavigateNode={(h) => void navigateTo(h)}
-              onRefreshGrants={() => void refreshGrants()}
+              onRefreshGrants={() => void refreshRelationships()}
             />
           )}
         </main>
@@ -341,7 +385,9 @@ export const App: React.FC = () => {
               path,
               expiresAt: expires ?? "",
             });
-            await refreshGrants();
+            await refreshRelationships();
+            // Automatically identify to this node so it knows which Home Node to fetch the granted path from.
+            await navigateTo(handle, true);
           } catch (e) {
             setVisitError(String(e));
           }

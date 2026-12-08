@@ -173,11 +173,19 @@ export interface DeviceIdentity {
   storageBackend: string;
 }
 
+export interface PinnedNode {
+  label: string;
+  handle: string;
+}
+
 export interface HomeNodeSession {
   handle: string;
   baseUrl: string;
   ownerToken: string;
   allowLocalHttp: boolean;
+  pinnedNodes?: PinnedNode[];
+  configPath?: string;
+  configLoaded?: boolean;
 }
 
 export interface VisitResult {

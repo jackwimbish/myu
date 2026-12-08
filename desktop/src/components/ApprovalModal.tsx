@@ -58,7 +58,8 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
             <h3 style={{ margin: "0 0 8px" }}>Grant scoped read access?</h3>
             <p className="muted">
               <strong className="mono">{modal.handle}</strong> is requesting revocable read access
-              to a path on your Home Node:
+              to a path on your Home Node. Approving will also identify you to this node so it can
+              fetch the permitted path:
             </p>
             <div className="diff-box">
               {`PEER:    ${modal.handle}\nROOTKEY: ${modal.rootKey.slice(0, 28)}...\nPATH:    ${modal.path}\nREASON:  ${modal.reason || "(none provided)"}\nEXPIRES: ${modal.expires || "until revoked"}`}

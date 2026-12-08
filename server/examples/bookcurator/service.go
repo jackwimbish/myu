@@ -4,10 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -28,19 +31,69 @@ type Service struct {
 	Nonces   *myucore.NonceCache
 }
 
+// NewPersistentService loads or generates persistent Ed25519 keys in keyFile so restarts preserve rootKey grants.
+func NewPersistentService(handle, endpoint, keyFile string, resolver *myucore.ManifestResolver) (*Service, error) {
+	if keyFile == "" {
+		return NewService(handle, endpoint, resolver)
+	}
+	type persistedKeys struct {
+		RootSeed string `json:"rootSeed"`
+		DevSeed  string `json:"devSeed"`
+	}
+	var rootPriv, devPriv ed25519.PrivateKey
+	if raw, err := os.ReadFile(keyFile); err == nil {
+		var pk persistedKeys
+		if err := json.Unmarshal(raw, &pk); err != nil {
+			return nil, err
+		}
+		if rootPriv, err = myucore.DecodePrivateKeySeed(pk.RootSeed); err != nil {
+			return nil, err
+		}
+		if devPriv, err = myucore.DecodePrivateKeySeed(pk.DevSeed); err != nil {
+			return nil, err
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		var err error
+		if _, rootPriv, err = myucore.GenerateKeypair(); err != nil {
+			return nil, err
+		}
+		if _, devPriv, err = myucore.GenerateKeypair(); err != nil {
+			return nil, err
+		}
+		_ = os.MkdirAll(filepath.Dir(keyFile), 0700)
+		out, _ := json.MarshalIndent(persistedKeys{
+			RootSeed: myucore.EncodePrivateKeySeed(rootPriv),
+			DevSeed:  myucore.EncodePrivateKeySeed(devPriv),
+		}, "", "  ")
+		if err := os.WriteFile(keyFile, append(out, '\n'), 0600); err != nil {
+			return nil, err
+		}
+	} else {
+		return nil, err
+	}
+	return newServiceWithKeys(handle, endpoint, rootPriv, devPriv, resolver), nil
+}
+
 func NewService(handle, endpoint string, resolver *myucore.ManifestResolver) (*Service, error) {
-	rootPub, rootPriv, err := myucore.GenerateKeypair()
+	_, rootPriv, err := myucore.GenerateKeypair()
 	if err != nil {
 		return nil, err
 	}
-	devPub, devPriv, err := myucore.GenerateKeypair()
+	_, devPriv, err := myucore.GenerateKeypair()
 	if err != nil {
 		return nil, err
 	}
+	return newServiceWithKeys(handle, endpoint, rootPriv, devPriv, resolver), nil
+}
+
+func newServiceWithKeys(handle, endpoint string, rootPriv, devPriv ed25519.PrivateKey, resolver *myucore.ManifestResolver) *Service {
+	rootPub := rootPriv.Public().(ed25519.PublicKey)
+	devPub := devPriv.Public().(ed25519.PublicKey)
 	dk := myucore.DeviceKey{
 		KeyID:     "srv-1",
 		PublicKey: myucore.EncodePublicKey(devPub),
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
+		CreatedAt: "2026-12-01T00:00:00Z",
+		Scopes:    []string{myucore.ScopePeerVisit},
 	}
 	myucore.SignDeviceCert(rootPriv, &dk)
 	m := myucore.Manifest{
@@ -61,11 +114,15 @@ func NewService(handle, endpoint string, resolver *myucore.ManifestResolver) (*S
 	return &Service{
 		Handle: handle, Endpoint: endpoint, RootPub: rootPub, RootPriv: rootPriv,
 		DevKeyID: dk.KeyID, DevPriv: devPriv, Manifest: m, Resolver: resolver, Nonces: myucore.NewNonceCache(),
-	}, nil
+	}
 }
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;background:#0f1115;color:#e6ebf5;padding:40px;max-width:680px;margin:auto"><h1>Book Curator AI</h1><p>External <code>myu</code> AI Service Node (<code>%s</code>).</p><p><a style="color:#34d399" href="myu://%s">Open in myu</a> · <a style="color:#60a5fa" href="/.well-known/myu.json">Manifest</a></p></body></html>`, s.Handle, s.Handle)
+	})
 	mux.HandleFunc("GET /.well-known/myu.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Manifest)

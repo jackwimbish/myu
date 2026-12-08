@@ -11,17 +11,102 @@ use crate::sandbox::{SandboxRegistry, SandboxViewEntry};
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use tauri::http::{Response, StatusCode};
 use tauri::State;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinnedNode {
+    pub label: String,
+    pub handle: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HomeNodeSession {
+    #[serde(default)]
     pub handle: String,
+    #[serde(default)]
     pub base_url: String,
+    #[serde(default)]
     pub owner_token: String,
+    #[serde(default)]
     pub allow_local_http: bool,
+    #[serde(default)]
+    pub pinned_nodes: Vec<PinnedNode>,
+    #[serde(skip_serializing_if = "String::is_empty", default)]
+    pub config_path: String,
+    #[serde(default)]
+    pub config_loaded: bool,
+}
+
+impl Default for HomeNodeSession {
+    fn default() -> Self {
+        Self {
+            handle: String::new(),
+            base_url: String::new(),
+            owner_token: String::new(),
+            allow_local_http: false,
+            pinned_nodes: vec![
+                PinnedNode {
+                    label: "Local Home Node".into(),
+                    handle: "localhost:8080".into(),
+                },
+                PinnedNode {
+                    label: "Book Curator AI".into(),
+                    handle: "localhost:8090".into(),
+                },
+            ],
+            config_path: desktop_config_path().to_string_lossy().to_string(),
+            config_loaded: false,
+        }
+    }
+}
+
+pub fn desktop_config_path() -> PathBuf {
+    if let Ok(override_path) = std::env::var("MYU_DESKTOP_CONFIG") {
+        if !override_path.trim().is_empty() {
+            return PathBuf::from(override_path);
+        }
+    }
+    let home_dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    home_dir.join(".myu").join("desktop.json")
+}
+
+pub fn load_home_node_config_from_disk() -> HomeNodeSession {
+    let path = desktop_config_path();
+    let path_str = path.to_string_lossy().to_string();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return HomeNodeSession {
+            config_path: path_str,
+            config_loaded: false,
+            ..HomeNodeSession::default()
+        };
+    };
+    match serde_json::from_str::<HomeNodeSession>(&raw) {
+        Ok(mut cfg) => {
+            if cfg.base_url.is_empty() && !cfg.handle.is_empty() {
+                if let Ok(parsed) = parse_handle(&cfg.handle, cfg.allow_local_http) {
+                    cfg.base_url = format!("{}://{}", parsed.scheme, parsed.host);
+                }
+            }
+            if cfg.pinned_nodes.is_empty() {
+                cfg.pinned_nodes = HomeNodeSession::default().pinned_nodes;
+            }
+            cfg.config_path = path_str;
+            cfg.config_loaded = true;
+            cfg
+        }
+        Err(_) => HomeNodeSession {
+            config_path: path_str,
+            config_loaded: false,
+            ..HomeNodeSession::default()
+        },
+    }
 }
 
 pub struct AppState {
@@ -54,10 +139,11 @@ fn get_device_identity(state: State<'_, AppState>) -> DeviceIdentity {
 }
 
 #[tauri::command]
-fn configure_home_node(state: State<'_, AppState>, session: HomeNodeSession) -> Result<(), String> {
+fn reload_home_node_config(state: State<'_, AppState>) -> Result<HomeNodeSession, String> {
+    let fresh = load_home_node_config_from_disk();
     let mut guard = state.home.write().map_err(|_| "lock poisoned")?;
-    *guard = session;
-    Ok(())
+    *guard = fresh.clone();
+    Ok(fresh)
 }
 
 #[tauri::command]
@@ -349,12 +435,7 @@ pub fn run() {
         DeviceKeyStore::load_or_create(None).expect("failed to initialize desktop device key"),
     );
     let sandbox = Arc::new(SandboxRegistry::default());
-    let home = Arc::new(RwLock::new(HomeNodeSession {
-        handle: "localhost:8080".into(),
-        base_url: "http://127.0.0.1:8080".into(),
-        owner_token: String::new(),
-        allow_local_http: true,
-    }));
+    let home = Arc::new(RwLock::new(load_home_node_config_from_disk()));
     let http_client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
         .build()
@@ -467,7 +548,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_device_identity,
-            configure_home_node,
+            reload_home_node_config,
             get_home_node_config,
             enroll_device_with_home_node,
             visit_node,

@@ -21,23 +21,26 @@ export async function getDeviceIdentity(): Promise<DeviceIdentity> {
   return invoke<DeviceIdentity>("get_device_identity");
 }
 
-export async function configureHomeNode(session: HomeNodeSession): Promise<void> {
+export async function reloadHomeNodeConfig(): Promise<HomeNodeSession> {
   if (!isTauriRuntime()) {
-    localStorage.setItem("myu.homeSession", JSON.stringify(session));
-    return;
+    return getHomeNodeConfig();
   }
-  await invoke("configure_home_node", { session });
+  return invoke<HomeNodeSession>("reload_home_node_config");
 }
 
 export async function getHomeNodeConfig(): Promise<HomeNodeSession> {
   if (!isTauriRuntime()) {
-    const raw = localStorage.getItem("myu.homeSession");
-    if (raw) return JSON.parse(raw) as HomeNodeSession;
     return {
-      handle: "localhost:8080",
-      baseUrl: "http://127.0.0.1:8080",
+      handle: "",
+      baseUrl: "",
       ownerToken: "",
       allowLocalHttp: true,
+      configPath: "~/.myu/desktop.json",
+      configLoaded: false,
+      pinnedNodes: [
+        { label: "Local Home Node", handle: "localhost:8080" },
+        { label: "Book Curator AI", handle: "localhost:8090" },
+      ],
     };
   }
   return invoke<HomeNodeSession>("get_home_node_config");

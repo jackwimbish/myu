@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
-  configureHomeNode,
   enrollDeviceWithHomeNode,
   ownerRequest,
+  reloadHomeNodeConfig,
 } from "../bridge/client";
 import type {
   DeviceIdentity,
@@ -59,19 +59,14 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   // Updates feed
   const [updates, setUpdates] = useState<UpdateEvent[]>([]);
 
-  // Home Node Settings & Scoped Device Keys form
-  const [formSession, setFormSession] = useState<HomeNodeSession>(session);
+  // Enrolled & Scoped Device Keys state
   const [enrolledDevices, setEnrolledDevices] = useState<DeviceKey[]>([]);
   const [agentKeyId, setAgentKeyId] = useState("agent-cli-1");
   const [agentPublicKey, setAgentPublicKey] = useState("");
   const [agentScopes, setAgentScopes] = useState<DeviceScope[]>(["peer:visit", "steward:draft"]);
 
-  useEffect(() => {
-    setFormSession(session);
-  }, [session]);
-
-  const loadDevices = async () => {
-    if (!session.ownerToken) return;
+  const loadDevices = async (tokenOverride?: string) => {
+    if (!(tokenOverride ?? session.ownerToken)) return;
     try {
       const res = await ownerRequest<{ deviceKeys: DeviceKey[] }>("GET", "/owner/status");
       setEnrolledDevices(res.deviceKeys ?? []);
@@ -131,84 +126,70 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   if (tab === "settings" || (!session.ownerToken && tab !== "my-node")) {
     return (
       <div>
-        <h2>Home Node &amp; Device Key</h2>
-        <div className="card">
-          <h4>Connect to Your Home Node (<code>myud</code>)</h4>
-          <div style={{ display: "grid", gap: 10 }}>
-            <label>
-              <div className="muted">Home Node Handle</div>
-              <input
-                className="input mono"
-                value={formSession.handle}
-                onChange={(e) => setFormSession({ ...formSession, handle: e.target.value })}
-              />
-            </label>
-            <label>
-              <div className="muted">Home Node Base URL</div>
-              <input
-                className="input mono"
-                value={formSession.baseUrl}
-                onChange={(e) => setFormSession({ ...formSession, baseUrl: e.target.value })}
-              />
-            </label>
-            <label>
-              <div className="muted">Owner Bearer Token (printed on <code>myud serve</code> startup)</div>
-              <input
-                className="input mono"
-                type="password"
-                value={formSession.ownerToken}
-                onChange={(e) => setFormSession({ ...formSession, ownerToken: e.target.value })}
-              />
-            </label>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={formSession.allowLocalHttp}
-                onChange={(e) =>
-                  setFormSession({ ...formSession, allowLocalHttp: e.target.checked })
+        <div className="between" style={{ marginBottom: 14 }}>
+          <h2 style={{ margin: 0 }}>Devices &amp; Keys</h2>
+          <button
+            className="btn btn-sm btn-primary"
+            onClick={async () => {
+              setError("");
+              setNotice("");
+              try {
+                const fresh = await reloadHomeNodeConfig();
+                onSessionSaved(fresh);
+                if (fresh.ownerToken) {
+                  await enrollDeviceWithHomeNode().catch(() => {});
+                  await loadDevices(fresh.ownerToken);
+                  setNotice(`Reloaded ${fresh.configPath || "~/.myu/desktop.json"} and synced desktop key.`);
+                } else {
+                  setNotice(`Reloaded ${fresh.configPath || "~/.myu/desktop.json"} (no ownerToken found).`);
                 }
-              />
-              <span className="muted">Allow local HTTP handles (<code>localhost:*</code>) for dev</span>
-            </label>
-            <div className="row">
-              <button
-                className="btn btn-primary"
-                onClick={async () => {
-                  setError("");
-                  setNotice("");
-                  await configureHomeNode(formSession);
-                  onSessionSaved(formSession);
-                  setNotice("Home node configuration saved.");
-                }}
-              >
-                Save Home Node
-              </button>
-              <button
-                className="btn"
-                onClick={async () => {
-                  setError("");
-                  setNotice("");
-                  try {
-                    await configureHomeNode(formSession);
-                    onSessionSaved(formSession);
-                    const cert = await enrollDeviceWithHomeNode();
-                    setNotice(`Enrolled device key (${String(cert.keyId)}) with rootSig!`);
-                  } catch (e) {
-                    setError(String(e));
-                  }
-                }}
-              >
-                Enroll Desktop Device Key
-              </button>
-            </div>
+              } catch (e) {
+                setError(String(e));
+              }
+            }}
+          >
+            Reload Config File
+          </button>
+        </div>
+
+        <div className="card">
+          <div className="between" style={{ marginBottom: 8 }}>
+            <h4 style={{ margin: 0 }}>Home Node Configuration</h4>
+            <span className={`badge ${session.configLoaded && session.ownerToken ? "badge-green" : "badge-amber"}`}>
+              {session.configLoaded && session.ownerToken ? "Loaded from disk" : "Not configured"}
+            </span>
           </div>
+          <p className="muted" style={{ marginBottom: 8 }}>
+            Managed via <code className="mono">{session.configPath || "~/.myu/desktop.json"}</code>{" "}
+            (or <code>MYU_DESKTOP_CONFIG</code>).
+          </p>
+          {session.handle ? (
+            <div className="diff-box">
+              {`HANDLE:   ${session.handle}\nBASE URL: ${session.baseUrl}\nTOKEN:    ${session.ownerToken ? "configured (hidden)" : "missing"}`}
+            </div>
+          ) : (
+            <div className="diff-box">
+              {`// Create ${session.configPath || "~/.myu/desktop.json"}:\n{\n  "handle": "alice.dev",\n  "baseUrl": "https://alice.dev",\n  "ownerToken": "<token-from-myud>",\n  "allowLocalHttp": false\n}`}
+            </div>
+          )}
           {notice && <p style={{ color: "var(--accent)", marginTop: 10 }}>{notice}</p>}
           {error && <p style={{ color: "var(--red)", marginTop: 10 }}>{error}</p>}
         </div>
 
         {deviceIdentity && (
           <div className="card">
-            <h4>Local Desktop Device Identity</h4>
+            <div className="between" style={{ marginBottom: 8 }}>
+              <h4 style={{ margin: 0 }}>Local Desktop Device Identity</h4>
+              {enrolledDevices.some(
+                (dk) =>
+                  dk.keyId === deviceIdentity.keyId &&
+                  dk.publicKey === deviceIdentity.publicKey
+              ) ? (
+                <span className="badge badge-green">Enrolled on {session.handle}</span>
+              ) : (
+                <span className="badge badge-amber">Not enrolled on {session.handle} yet</span>
+              )}
+            </div>
             <div className="diff-box">
               {`KEY ID:    ${deviceIdentity.keyId}\nSTORAGE:   ${deviceIdentity.storageBackend}\nPUBLICKEY: ${deviceIdentity.publicKey}`}
             </div>
