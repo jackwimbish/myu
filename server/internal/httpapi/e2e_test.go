@@ -177,7 +177,7 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 		}
 		defer htmlResp.Body.Close()
 		htmlBody, _ := io.ReadAll(htmlResp.Body)
-		if !strings.Contains(string(htmlBody), "myu://alice.dev") || !strings.Contains(string(htmlBody), "Welcome to my public node!") {
+		if !strings.Contains(string(htmlBody), `href="/app/"`) || !strings.Contains(string(htmlBody), "Welcome to my public node!") {
 			t.Fatalf("unexpected public HTML fallback: %s", string(htmlBody))
 		}
 		if strings.Contains(string(htmlBody), "Friends-only Austin coffee spots") {
@@ -604,6 +604,88 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 		respExp.Body.Close()
 		if respExp.StatusCode != http.StatusForbidden {
 			t.Fatalf("expected agent-scout /owner/export rejected with 403, got %d", respExp.StatusCode)
+		}
+	})
+
+	// 10. Browser Session Auth, Peer Protocol CORS, and Home-Node Signing Proxy.
+	t.Run("BrowserSessionAuthCORSAndSigningProxy", func(t *testing.T) {
+		// Peer Protocol emits CORS headers for direct anonymous browser browsing.
+		mResp, err := client.Get("https://alice.dev/.well-known/myu.json")
+		if err != nil {
+			t.Fatalf("manifest CORS check: %v", err)
+		}
+		mResp.Body.Close()
+		if mResp.Header.Get("Access-Control-Allow-Origin") != "*" {
+			t.Fatalf("expected Access-Control-Allow-Origin: * on manifest, got %q", mResp.Header.Get("Access-Control-Allow-Origin"))
+		}
+
+		// Bob logs into his Home Node web client with his owner token -> receives HttpOnly session cookie.
+		loginPayload, _ := json.Marshal(map[string]string{
+			"ownerToken": bobStore.Config().OwnerToken,
+			"label":      "MacBook Safari",
+		})
+		loginReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/auth/login", bytes.NewReader(loginPayload))
+		loginReq.Header.Set("Content-Type", "application/json")
+		loginResp, err := client.Do(loginReq)
+		if err != nil || loginResp.StatusCode != http.StatusOK {
+			t.Fatalf("browser login failed: resp=%v err=%v", loginResp, err)
+		}
+		var sessionCookie *http.Cookie
+		for _, c := range loginResp.Cookies() {
+			if c.Name == "myu_session" {
+				sessionCookie = c
+			}
+		}
+		var loginOut struct {
+			Session store.BrowserSession `json:"session"`
+		}
+		_ = json.NewDecoder(loginResp.Body).Decode(&loginOut)
+		loginResp.Body.Close()
+		if sessionCookie == nil || !sessionCookie.HttpOnly {
+			t.Fatalf("expected HttpOnly myu_session cookie, got %+v", sessionCookie)
+		}
+
+		// Using ONLY the HttpOnly cookie, Bob's browser proxies an identified visit to Alice (signed by bob.dev's node-1 key!).
+		pvReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/proxy/visit", bytes.NewReader([]byte(`{"handle":"alice.dev"}`)))
+		pvReq.Header.Set("Content-Type", "application/json")
+		pvReq.AddCookie(sessionCookie)
+		pvResp, err := client.Do(pvReq)
+		if err != nil || pvResp.StatusCode != http.StatusOK {
+			t.Fatalf("proxy visit failed: resp=%v err=%v", pvResp, err)
+		}
+		pvBody, _ := io.ReadAll(pvResp.Body)
+		pvResp.Body.Close()
+		if !strings.Contains(string(pvBody), "/posts/secret-coffee.md") {
+			t.Fatalf("expected proxy visit to receive Friend-tier content from Alice, got: %s", string(pvBody))
+		}
+
+		// Proxy private binary asset fetch works natively with HttpOnly cookie!
+		paReq, _ := http.NewRequest(http.MethodGet, "https://bob.dev/owner/proxy/asset?endpoint=https://alice.dev/myu&id="+friendPhoto.ID, nil)
+		paReq.AddCookie(sessionCookie)
+		paResp, err := client.Do(paReq)
+		if err != nil || paResp.StatusCode != http.StatusOK {
+			t.Fatalf("proxy asset failed: resp=%v err=%v", paResp, err)
+		}
+		paBytes, _ := io.ReadAll(paResp.Body)
+		paResp.Body.Close()
+		if string(paBytes) != "FRIEND_ONLY_PHOTO_BYTES" {
+			t.Fatalf("unexpected proxied asset bytes: %q", string(paBytes))
+		}
+
+		// Revoking the session immediately invalidates the browser cookie!
+		revReq, _ := http.NewRequest(http.MethodDelete, "https://bob.dev/owner/sessions/"+loginOut.Session.ID, nil)
+		revReq.AddCookie(sessionCookie)
+		revResp, _ := client.Do(revReq)
+		revResp.Body.Close()
+		if revResp.StatusCode != http.StatusOK {
+			t.Fatalf("revoke session status %d", revResp.StatusCode)
+		}
+		afterReq, _ := http.NewRequest(http.MethodGet, "https://bob.dev/owner/status", nil)
+		afterReq.AddCookie(sessionCookie)
+		afterResp, _ := client.Do(afterReq)
+		afterResp.Body.Close()
+		if afterResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected revoked session cookie rejected with 401, got %d", afterResp.StatusCode)
 		}
 	})
 }

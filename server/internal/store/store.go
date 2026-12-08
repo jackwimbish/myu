@@ -96,6 +96,16 @@ type StewardProposal struct {
 	CreatedAt time.Time       `json:"createdAt"`
 }
 
+// BrowserSession represents a revocable HttpOnly browser login session on the Home Node.
+type BrowserSession struct {
+	ID         string    `json:"id"`
+	TokenHash  string    `json:"-"`
+	Label      string    `json:"label"`
+	CreatedAt  time.Time `json:"createdAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+	ExpiresAt  time.Time `json:"expiresAt"`
+}
+
 // Store encapsulates SQLite + local asset blobs inside a single portable node directory.
 type Store struct {
 	dataDir string
@@ -274,6 +284,15 @@ CREATE TABLE IF NOT EXISTS steward_proposals (
   diff_text TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS browser_sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
 );
 `
 	_, err := s.db.Exec(schema)
@@ -1207,5 +1226,122 @@ SELECT id, action, summary, args_json, diff_text, status, created_at FROM stewar
 // SetProposalStatus updates a Steward proposal's status.
 func (s *Store) SetProposalStatus(ctx context.Context, id, status string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE steward_proposals SET status = ? WHERE id = ?`, status, id)
+	return err
+}
+
+// CreateSession creates a revocable browser login session and returns (session, rawCookieToken).
+func (s *Store) CreateSession(ctx context.Context, label string, ttl time.Duration) (BrowserSession, string, error) {
+	if ttl <= 0 {
+		ttl = 30 * 24 * time.Hour
+	}
+	idTok, err := myucore.RandomToken(12)
+	if err != nil {
+		return BrowserSession{}, "", err
+	}
+	rawTok, err := myucore.RandomToken(32)
+	if err != nil {
+		return BrowserSession{}, "", err
+	}
+	hash := myucore.BodySHA256Hex([]byte(rawTok))
+	now := time.Now().UTC()
+	exp := now.Add(ttl)
+	if strings.TrimSpace(label) == "" {
+		label = "Web Browser"
+	}
+	sess := BrowserSession{
+		ID:         "ses_" + idTok,
+		TokenHash:  hash,
+		Label:      label,
+		CreatedAt:  now,
+		LastSeenAt: now,
+		ExpiresAt:  exp,
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO browser_sessions (id, token_hash, label, created_at, last_seen_at, expires_at)
+VALUES (?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.TokenHash, sess.Label,
+		now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), exp.Format(time.RFC3339Nano))
+	if err != nil {
+		return BrowserSession{}, "", err
+	}
+	return sess, rawTok, nil
+}
+
+// ValidateSession verifies a raw browser session cookie token and refreshes last_seen_at.
+func (s *Store) ValidateSession(ctx context.Context, rawToken string, now time.Time) (BrowserSession, bool, error) {
+	if strings.TrimSpace(rawToken) == "" {
+		return BrowserSession{}, false, nil
+	}
+	hash := myucore.BodySHA256Hex([]byte(rawToken))
+	var sess BrowserSession
+	var createdStr, seenStr, expStr string
+	err := s.db.QueryRowContext(ctx, `
+SELECT id, token_hash, label, created_at, last_seen_at, expires_at
+FROM browser_sessions WHERE token_hash = ?`, hash).
+		Scan(&sess.ID, &sess.TokenHash, &sess.Label, &createdStr, &seenStr, &expStr)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return BrowserSession{}, false, nil
+		}
+		return BrowserSession{}, false, err
+	}
+	sess.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
+	sess.LastSeenAt, _ = time.Parse(time.RFC3339Nano, seenStr)
+	sess.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expStr)
+	if now.After(sess.ExpiresAt) {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM browser_sessions WHERE id = ?`, sess.ID)
+		return BrowserSession{}, false, nil
+	}
+	_, _ = s.db.ExecContext(ctx, `UPDATE browser_sessions SET last_seen_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339Nano), sess.ID)
+	return sess, true, nil
+}
+
+// ListSessions returns active browser sessions newest first.
+func (s *Store) ListSessions(ctx context.Context) ([]BrowserSession, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, label, created_at, last_seen_at, expires_at
+FROM browser_sessions ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BrowserSession{}
+	now := time.Now().UTC()
+	for rows.Next() {
+		var sess BrowserSession
+		var createdStr, seenStr, expStr string
+		if err := rows.Scan(&sess.ID, &sess.Label, &createdStr, &seenStr, &expStr); err != nil {
+			return nil, err
+		}
+		sess.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
+		sess.LastSeenAt, _ = time.Parse(time.RFC3339Nano, seenStr)
+		sess.ExpiresAt, _ = time.Parse(time.RFC3339Nano, expStr)
+		if now.After(sess.ExpiresAt) {
+			continue
+		}
+		out = append(out, sess)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSession immediately revokes a browser session by ID.
+func (s *Store) DeleteSession(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM browser_sessions WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// DeleteSessionByToken revokes the current cookie's session on logout.
+func (s *Store) DeleteSessionByToken(ctx context.Context, rawToken string) error {
+	if strings.TrimSpace(rawToken) == "" {
+		return nil
+	}
+	hash := myucore.BodySHA256Hex([]byte(rawToken))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM browser_sessions WHERE token_hash = ?`, hash)
 	return err
 }

@@ -11,6 +11,7 @@ import (
 	"myu/server/internal/myucore"
 	"myu/server/internal/steward"
 	"myu/server/internal/store"
+	"myu/server/internal/webui"
 )
 
 func main() {
@@ -60,6 +61,7 @@ func runServe(args []string) {
 
 	resolver := myucore.NewManifestResolver(myucore.SSRFConfig{AllowLoopback: *localHTTP}, myucore.DefaultManifestTTL)
 	srv := httpapi.NewServer(st, resolver)
+	srv.WebUI = webui.Handler()
 
 	var adapter steward.ModelAdapter
 	if *llmBaseURL != "" && *llmModel != "" {

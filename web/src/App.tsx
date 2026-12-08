@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from "react";
 import {
-  enrollDeviceWithHomeNode,
-  getDeviceIdentity,
-  getHomeNodeConfig,
+  getAuthSession,
   interactNode,
+  logoutSession,
   ownerRequest,
   visitNode,
 } from "./bridge/client";
@@ -13,38 +12,32 @@ import { StewardDrawer } from "./components/StewardDrawer";
 import { TrustedChrome } from "./components/TrustedChrome";
 import { ViewRenderer } from "./components/ViewRenderer";
 import type {
-  DeviceIdentity,
-  HomeNodeSession,
+  AuthSessionInfo,
+  LinkEntry,
   Manifest,
   PeerRecord,
+  PinnedNode,
   ScopedGrant,
   ViewResponse,
 } from "./protocol/types";
 
 type ActiveTab = "browse" | "my-node" | "connections" | "updates" | "settings";
 
-const DEFAULT_BOOKMARKS = [
-  { label: "Local Home Node", handle: "localhost:8080" },
-  { label: "Book Curator AI", handle: "localhost:8090" },
-];
-
 export const App: React.FC = () => {
   const [tab, setTab] = useState<ActiveTab>("browse");
-  const [address, setAddress] = useState("localhost:8090");
+  const [address, setAddress] = useState("");
   const [stewardOpen, setStewardOpen] = useState(true);
 
-  const [session, setSession] = useState<HomeNodeSession>({
+  const [auth, setAuth] = useState<AuthSessionInfo>({
+    authenticated: false,
     handle: "",
-    baseUrl: "",
-    ownerToken: "",
-    allowLocalHttp: false,
-    pinnedNodes: DEFAULT_BOOKMARKS,
+    displayName: "",
   });
-  const [deviceIdentity, setDeviceIdentity] = useState<DeviceIdentity | null>(null);
   const [activeGrants, setActiveGrants] = useState<ScopedGrant[]>([]);
   const [connectedPeers, setConnectedPeers] = useState<PeerRecord[]>([]);
+  const [pinnedNodes, setPinnedNodes] = useState<PinnedNode[]>([]);
 
-  // Active visited external node state
+  // Active visited node state
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [view, setView] = useState<ViewResponse | null>(null);
   const [identified, setIdentified] = useState(false);
@@ -53,8 +46,10 @@ export const App: React.FC = () => {
   const [allowedOriginsByNode, setAllowedOriginsByNode] = useState<Record<string, string[]>>({});
   const [pendingModal, setPendingModal] = useState<PendingModal | null>(null);
 
-  const refreshRelationships = async (tok?: string) => {
-    if (!(tok ?? session.ownerToken)) return;
+  const refreshRelationships = async (isAuthed?: boolean, homeHandle?: string) => {
+    const authed = isAuthed ?? auth.authenticated;
+    const h = homeHandle ?? auth.handle;
+    if (!authed) return;
     try {
       const [gRes, pRes] = await Promise.all([
         ownerRequest<{ grants: ScopedGrant[] }>("GET", "/owner/grants"),
@@ -62,16 +57,33 @@ export const App: React.FC = () => {
       ]);
       setActiveGrants(gRes.grants ?? []);
       setConnectedPeers(pRes.peers ?? []);
+
+      // Populate Pinned Nodes from own Home Node + /links.json automatically!
+      const pins: PinnedNode[] = h ? [{ label: "My Home Node", handle: h }] : [];
+      try {
+        const linksDoc = await ownerRequest<{ body?: string }>("GET", "/owner/docs/links.json");
+        if (linksDoc.body) {
+          const entries = JSON.parse(linksDoc.body) as LinkEntry[];
+          for (const e of entries) {
+            if (!pins.some((p) => p.handle === e.handle)) {
+              pins.push({ label: e.note || e.handle, handle: e.handle });
+            }
+          }
+        }
+      } catch {
+        // /links.json optional
+      }
+      setPinnedNodes(pins);
     } catch {
-      // ignore if home node offline
+      // ignore if offline
     }
   };
 
   const shouldAutoIdentify = (targetHandle: string): boolean => {
-    if (!session.ownerToken) return false;
+    if (!auth.authenticated) return false;
     const norm = targetHandle.trim().toLowerCase().replace(/^myu:\/\//, "").replace(/\/$/, "");
     if (!norm) return false;
-    if (session.handle && session.handle.toLowerCase() === norm) return true;
+    if (auth.handle && auth.handle.toLowerCase() === norm) return true;
     const now = Date.now();
     const hasActiveGrant = activeGrants.some((g) => {
       if ((g.handle ?? "").toLowerCase() !== norm) return false;
@@ -87,15 +99,18 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    void getDeviceIdentity().then(setDeviceIdentity);
-    void getHomeNodeConfig().then(async (cfg) => {
-      setSession(cfg);
-      if (cfg.ownerToken) {
-        // Automatically ensure desktop-1 is enrolled on the Home Node from ~/.myu/desktop.json.
-        await enrollDeviceWithHomeNode().catch(() => {});
-        await refreshRelationships(cfg.ownerToken);
-      }
-    });
+    void getAuthSession()
+      .then(async (info) => {
+        setAuth(info);
+        if (info.handle) {
+          setAddress(info.handle);
+          setPinnedNodes([{ label: "My Home Node", handle: info.handle }]);
+        }
+        if (info.authenticated) {
+          await refreshRelationships(true, info.handle);
+        }
+      })
+      .catch((e) => setVisitError(String(e)));
   }, []);
 
   const navigateTo = async (target: string, forceIdentify?: boolean) => {
@@ -125,7 +140,6 @@ export const App: React.FC = () => {
     setAddress(handle);
     setLoading(true);
     try {
-      // Auto-identify to own Home Node, connected peers, and nodes with active grants; anonymous by default otherwise.
       const shouldIdentify = forceIdentify ?? shouldAutoIdentify(handle);
       const res = await visitNode(handle, undefined, shouldIdentify);
       setManifest(res.manifest);
@@ -159,7 +173,7 @@ export const App: React.FC = () => {
           <div className="brand-icon">M</div>
           <div>
             <h1>myu</h1>
-            <span>Progressive-Trust Browser</span>
+            <span>{auth.handle || "Node Browser"}</span>
           </div>
         </div>
 
@@ -194,28 +208,28 @@ export const App: React.FC = () => {
             className={`rail-btn ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
-            <span>Devices &amp; Keys</span>
+            <span>{auth.authenticated ? "Sessions & Keys" : "Sign In"}</span>
+            {!auth.authenticated && <span className="badge badge-amber">Locked</span>}
           </button>
         </div>
 
-        <div>
-          <div className="rail-group-title">Pinned Nodes</div>
-          {(session.pinnedNodes && session.pinnedNodes.length > 0
-            ? session.pinnedNodes
-            : DEFAULT_BOOKMARKS
-          ).map((bm) => (
-            <button
-              key={bm.handle}
-              className="rail-btn"
-              onClick={() => void navigateTo(bm.handle)}
-            >
-              <span>{bm.label}</span>
-              <span className="muted mono">{bm.handle}</span>
-            </button>
-          ))}
-        </div>
+        {pinnedNodes.length > 0 && (
+          <div>
+            <div className="rail-group-title">Pinned Nodes</div>
+            {pinnedNodes.map((bm) => (
+              <button
+                key={bm.handle}
+                className="rail-btn"
+                onClick={() => void navigateTo(bm.handle)}
+              >
+                <span>{bm.label}</span>
+                <span className="muted mono">{bm.handle}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
-        <div style={{ marginTop: "auto" }}>
+        <div style={{ marginTop: "auto", display: "grid", gap: 8 }}>
           <button
             className="btn"
             style={{ width: "100%" }}
@@ -223,6 +237,21 @@ export const App: React.FC = () => {
           >
             {stewardOpen ? "Hide Steward Drawer" : "Open Steward Drawer"}
           </button>
+          {auth.authenticated && (
+            <button
+              className="btn btn-sm"
+              style={{ width: "100%" }}
+              onClick={async () => {
+                await logoutSession();
+                setAuth((prev) => ({ ...prev, authenticated: false, sessionId: undefined }));
+                setIdentified(false);
+                setActiveGrants([]);
+                setConnectedPeers([]);
+              }}
+            >
+              Sign Out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -230,6 +259,7 @@ export const App: React.FC = () => {
       <div className="main-col">
         <form
           className="address-bar"
+          autoComplete="off"
           onSubmit={(e) => {
             e.preventDefault();
             void navigateTo(address);
@@ -238,9 +268,15 @@ export const App: React.FC = () => {
           <span className="muted mono">myu://</span>
           <input
             className="address-input"
+            type="search"
+            name="myu-address"
+            autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="jack.dev, alice@myu.social, or localhost:8090"
+            placeholder="alice.dev, bob@myu.social, or any myu handle"
           />
           <button type="submit" className="btn btn-primary" disabled={loading}>
             {loading ? "Loading..." : "Visit"}
@@ -256,6 +292,10 @@ export const App: React.FC = () => {
             externalOriginsAllowed={externalOriginsAllowed}
             onToggleIdentify={() => {
               if (!manifest) return;
+              if (!auth.authenticated) {
+                setTab("settings");
+                return;
+              }
               if (identified) {
                 void navigateTo(manifest.handle, false);
               } else {
@@ -264,6 +304,10 @@ export const App: React.FC = () => {
             }}
             onOpenKnock={() => {
               if (!manifest) return;
+              if (!auth.authenticated) {
+                setTab("settings");
+                return;
+              }
               setPendingModal({
                 kind: "knock",
                 handle: manifest.handle,
@@ -292,16 +336,6 @@ export const App: React.FC = () => {
                 <div className="card" style={{ borderColor: "var(--red)" }}>
                   <strong>Unable to load node</strong>
                   <p className="muted" style={{ marginTop: 4 }}>{visitError}</p>
-                  {visitError.includes("not found in manifest") && (
-                    <div style={{ marginTop: 10 }}>
-                      <button
-                        className="btn btn-sm btn-primary"
-                        onClick={() => setTab("settings")}
-                      >
-                        Open Devices &amp; Keys to Reload Config
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
 
@@ -309,9 +343,23 @@ export const App: React.FC = () => {
                 <div className="card">
                   <h3>Welcome to myu</h3>
                   <p className="muted">
-                    Enter any handle above (like <code>alice.dev</code> or{" "}
-                    <code>localhost:8090</code>) to visit anonymously by default. Your Home Node
-                    is configured via <code>{session.configPath || "~/.myu/desktop.json"}</code>.
+                    Enter any handle above to browse anonymously directly from your browser.{" "}
+                    {auth.authenticated ? (
+                      <>
+                        Signed in to <code className="mono">{auth.handle}</code> — identified visits
+                        are signed automatically by your Home Node.
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          style={{ marginLeft: 6 }}
+                          onClick={() => setTab("settings")}
+                        >
+                          Sign In to {auth.handle || "Home Node"}
+                        </button>
+                      </>
+                    )}
                   </p>
                 </div>
               )}
@@ -326,10 +374,18 @@ export const App: React.FC = () => {
                   onInteract={(payload, streamSse) =>
                     interactNode(manifest.endpoint, payload, identified, Boolean(streamSse))
                   }
-                  onRequestIdentify={() =>
-                    setPendingModal({ kind: "identify", handle: manifest.handle })
-                  }
-                  onRequestGrant={({ path, reason, expires }) =>
+                  onRequestIdentify={() => {
+                    if (!auth.authenticated) {
+                      setTab("settings");
+                      return;
+                    }
+                    setPendingModal({ kind: "identify", handle: manifest.handle });
+                  }}
+                  onRequestGrant={({ path, reason, expires }) => {
+                    if (!auth.authenticated) {
+                      setTab("settings");
+                      return;
+                    }
                     setPendingModal({
                       kind: "grant",
                       handle: manifest.handle,
@@ -337,22 +393,23 @@ export const App: React.FC = () => {
                       path,
                       reason: reason ?? "",
                       expires,
-                    })
-                  }
+                    });
+                  }}
                 />
               )}
             </>
           ) : (
             <OwnerPanels
               tab={tab}
-              session={session}
-              deviceIdentity={deviceIdentity}
-              onSessionSaved={(s) => {
-                setSession(s);
-                void refreshRelationships(s.ownerToken);
+              auth={auth}
+              onAuthChanged={(next) => {
+                setAuth(next);
+                if (next.authenticated) {
+                  void refreshRelationships(true, next.handle);
+                }
               }}
               onNavigateNode={(h) => void navigateTo(h)}
-              onRefreshGrants={() => void refreshRelationships()}
+              onRefreshRelationships={() => void refreshRelationships()}
             />
           )}
         </main>
@@ -361,7 +418,7 @@ export const App: React.FC = () => {
       {/* Collapsible Steward Drawer */}
       <StewardDrawer
         open={stewardOpen}
-        ownerConfigured={Boolean(session.ownerToken)}
+        ownerConfigured={auth.authenticated}
         onClose={() => setStewardOpen(false)}
       />
 
@@ -386,7 +443,6 @@ export const App: React.FC = () => {
               expiresAt: expires ?? "",
             });
             await refreshRelationships();
-            // Automatically identify to this node so it knows which Home Node to fetch the granted path from.
             await navigateTo(handle, true);
           } catch (e) {
             setVisitError(String(e));

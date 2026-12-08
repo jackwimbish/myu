@@ -27,12 +27,13 @@ type StewardAPI interface {
 // ActionHandler handles custom POST /myu/interact type="action" calls.
 type ActionHandler func(w http.ResponseWriter, r *http.Request, visitor myucore.Visitor, req myucore.InteractRequest)
 
-// Server serves both the 5-endpoint Peer Node Protocol, Public HTML fallback, and Home-Node Owner API.
+// Server serves both the 5-endpoint Peer Node Protocol, Public HTML fallback, embedded Web Client (/app), and Home-Node Owner API.
 type Server struct {
 	Store    *store.Store
 	Resolver *myucore.ManifestResolver
 	Nonces   *myucore.NonceCache
 	Steward  StewardAPI
+	WebUI    http.Handler
 	Actions  map[string]ActionHandler
 	mux      *http.ServeMux
 }
@@ -62,19 +63,49 @@ func (s *Server) registerRoutes() {
 	// Lightweight Public HTML fallback.
 	s.mux.HandleFunc("GET /{$}", s.handlePublicHTML)
 
-	// 1. Manifest (/.well-known/myu.json and hosted /.well-known/myu/{user}.json).
-	s.mux.HandleFunc("GET /.well-known/myu.json", s.handleManifest)
-	s.mux.HandleFunc("GET /.well-known/myu/{user}", s.handleHostedManifest)
+	// Embedded Home-Node Web Client (/app and /app/*).
+	s.mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/", http.StatusFound)
+	})
+	s.mux.HandleFunc("/app/", func(w http.ResponseWriter, r *http.Request) {
+		if s.WebUI == nil {
+			writeError(w, http.StatusNotFound, "web client bundle not embedded")
+			return
+		}
+		http.StripPrefix("/app", s.WebUI).ServeHTTP(w, r)
+	})
 
-	// 2–5. Peer Node Protocol (/myu/...).
-	s.mux.HandleFunc("GET /myu/docs", s.handleListDocs)
-	s.mux.HandleFunc("GET /myu/docs/{path...}", s.handleGetDoc)
-	s.mux.HandleFunc("GET /myu/assets/{id}", s.handleGetAsset)
-	s.mux.HandleFunc("GET /myu/view", s.handleGetView)
-	s.mux.HandleFunc("GET /myu/view/{path...}", s.handleGetView)
-	s.mux.HandleFunc("POST /myu/interact", s.handleInteract)
+	// 1. Manifest (/.well-known/myu.json and hosted /.well-known/myu/{user}.json) with Peer CORS.
+	s.mux.HandleFunc("GET /.well-known/myu.json", withPeerCORS(s.handleManifest))
+	s.mux.HandleFunc("OPTIONS /.well-known/myu.json", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("GET /.well-known/myu/{user}", withPeerCORS(s.handleHostedManifest))
+	s.mux.HandleFunc("OPTIONS /.well-known/myu/{user}", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
 
-	// Separated Home-Node Owner API (/owner/...), enforced by least-privilege device scopes.
+	// 2–5. Peer Node Protocol (/myu/...) with stateless Peer CORS for direct anonymous browser visits.
+	s.mux.HandleFunc("GET /myu/docs", withPeerCORS(s.handleListDocs))
+	s.mux.HandleFunc("OPTIONS /myu/docs", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("GET /myu/docs/{path...}", withPeerCORS(s.handleGetDoc))
+	s.mux.HandleFunc("OPTIONS /myu/docs/{path...}", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("GET /myu/assets/{id}", withPeerCORS(s.handleGetAsset))
+	s.mux.HandleFunc("OPTIONS /myu/assets/{id}", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("GET /myu/view", withPeerCORS(s.handleGetView))
+	s.mux.HandleFunc("OPTIONS /myu/view", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("GET /myu/view/{path...}", withPeerCORS(s.handleGetView))
+	s.mux.HandleFunc("OPTIONS /myu/view/{path...}", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+	s.mux.HandleFunc("POST /myu/interact", withPeerCORS(s.handleInteract))
+	s.mux.HandleFunc("OPTIONS /myu/interact", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
+
+	// Browser Session Auth (HttpOnly; SameSite=Strict cookies on the Home Node).
+	s.mux.HandleFunc("GET /owner/auth/session", s.handleAuthSessionInfo)
+	s.mux.HandleFunc("POST /owner/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("POST /owner/auth/logout", s.handleAuthLogout)
+
+	// Separated Home-Node Owner API (/owner/...), enforced by browser session, owner token, or scoped device key.
+	s.mux.HandleFunc("GET /owner/sessions", s.requireOwnerScope(s.handleOwnerListSessions, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("DELETE /owner/sessions/{id}", s.requireOwnerScope(s.handleOwnerDeleteSession, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/proxy/visit", s.requireOwnerScope(s.handleOwnerProxyVisit, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/proxy/interact", s.requireOwnerScope(s.handleOwnerProxyInteract, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/proxy/asset", s.requireOwnerScope(s.handleOwnerProxyAsset, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("GET /owner/status", s.requireOwnerScope(s.handleOwnerStatus, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("GET /owner/docs", s.requireOwnerScope(s.handleOwnerListDocs, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("GET /owner/docs/{path...}", s.requireOwnerScope(s.handleOwnerGetDoc, myucore.ScopeOwnerRead))
@@ -223,6 +254,14 @@ func (s *Server) authenticateVisitor(r *http.Request, body []byte) (myucore.Visi
 func (s *Server) requireOwnerScope(next http.HandlerFunc, allowedScopes ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.Store.Config()
+		// 1. HttpOnly browser session cookie (full owner:admin authority).
+		if cookie, err := r.Cookie(sessionCookieName); err == nil {
+			if _, ok, err := s.Store.ValidateSession(r.Context(), cookie.Value, time.Now().UTC()); err == nil && ok {
+				next(w, r)
+				return
+			}
+		}
+		// 2. Bearer owner token (full owner:admin authority).
 		auth := r.Header.Get("Authorization")
 		if strings.HasPrefix(auth, "Bearer ") {
 			tok := strings.TrimPrefix(auth, "Bearer ")
@@ -231,7 +270,7 @@ func (s *Server) requireOwnerScope(next http.HandlerFunc, allowedScopes ...strin
 				return
 			}
 		}
-		// Alternatively allow owner signed device requests that satisfy at least one allowed scope.
+		// 3. Owner signed device requests (enforces least-privilege device scopes).
 		if r.Header.Get(myucore.HeaderActor) != "" {
 			body, err := readBodyLimited(r, 4<<20)
 			if err != nil {

@@ -1,10 +1,5 @@
 # Node / Vite
-desktop/node_modules/
-desktop/dist/
-
-# Rust / Tauri
-desktop/src-tauri/target/
-desktop/src-tauri/gen/
+web/node_modules/
 
 # Go / local data directories
 myu-data/

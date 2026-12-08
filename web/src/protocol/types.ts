@@ -167,25 +167,27 @@ export interface StewardProposal {
   createdAt: string;
 }
 
-export interface DeviceIdentity {
-  keyId: string;
-  publicKey: string;
-  storageBackend: string;
+export interface AuthSessionInfo {
+  authenticated: boolean;
+  handle: string;
+  displayName: string;
+  kind?: string;
+  rootKey?: string;
+  sessionId?: string;
+  sessionLabel?: string;
+}
+
+export interface BrowserSession {
+  id: string;
+  label: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
 }
 
 export interface PinnedNode {
   label: string;
   handle: string;
-}
-
-export interface HomeNodeSession {
-  handle: string;
-  baseUrl: string;
-  ownerToken: string;
-  allowLocalHttp: boolean;
-  pinnedNodes?: PinnedNode[];
-  configPath?: string;
-  configLoaded?: boolean;
 }
 
 export interface VisitResult {

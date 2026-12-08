@@ -1,15 +1,11 @@
 import React, { useEffect, useState } from "react";
-import {
-  enrollDeviceWithHomeNode,
-  ownerRequest,
-  reloadHomeNodeConfig,
-} from "../bridge/client";
+import { loginWithOwnerToken, ownerRequest } from "../bridge/client";
 import type {
-  DeviceIdentity,
+  AuthSessionInfo,
+  BrowserSession,
   DeviceKey,
   DeviceScope,
   Doc,
-  HomeNodeSession,
   KnockRecord,
   PeerRecord,
   ScopedGrant,
@@ -21,23 +17,24 @@ import { ViewRenderer } from "./ViewRenderer";
 
 interface OwnerPanelsProps {
   tab: "my-node" | "connections" | "updates" | "settings";
-  session: HomeNodeSession;
-  deviceIdentity: DeviceIdentity | null;
-  onSessionSaved: (s: HomeNodeSession) => void;
+  auth: AuthSessionInfo;
+  onAuthChanged: (a: AuthSessionInfo) => void;
   onNavigateNode: (handle: string) => void;
-  onRefreshGrants: () => void;
+  onRefreshRelationships: () => void;
 }
 
 export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   tab,
-  session,
-  deviceIdentity,
-  onSessionSaved,
+  auth,
+  onAuthChanged,
   onNavigateNode,
-  onRefreshGrants,
+  onRefreshRelationships,
 }) => {
   const [error, setError] = useState<string>("");
   const [notice, setNotice] = useState<string>("");
+
+  // Login form (when unauthenticated)
+  const [tokenInput, setTokenInput] = useState("");
 
   // My Node + Preview As + Doc Editor state
   const [previewAs, setPreviewAs] = useState<string>("public");
@@ -59,19 +56,24 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   // Updates feed
   const [updates, setUpdates] = useState<UpdateEvent[]>([]);
 
-  // Enrolled & Scoped Device Keys state
+  // Sessions & Scoped Agent Keys state
+  const [sessions, setSessions] = useState<BrowserSession[]>([]);
   const [enrolledDevices, setEnrolledDevices] = useState<DeviceKey[]>([]);
   const [agentKeyId, setAgentKeyId] = useState("agent-cli-1");
   const [agentPublicKey, setAgentPublicKey] = useState("");
   const [agentScopes, setAgentScopes] = useState<DeviceScope[]>(["peer:visit", "steward:draft"]);
 
-  const loadDevices = async (tokenOverride?: string) => {
-    if (!(tokenOverride ?? session.ownerToken)) return;
+  const loadSessionsAndKeys = async () => {
+    setError("");
     try {
-      const res = await ownerRequest<{ deviceKeys: DeviceKey[] }>("GET", "/owner/status");
-      setEnrolledDevices(res.deviceKeys ?? []);
-    } catch {
-      // ignore if node unreachable
+      const [statusRes, sessRes] = await Promise.all([
+        ownerRequest<{ deviceKeys: DeviceKey[] }>("GET", "/owner/status"),
+        ownerRequest<{ sessions: BrowserSession[] }>("GET", "/owner/sessions"),
+      ]);
+      setEnrolledDevices(statusRes.deviceKeys ?? []);
+      setSessions(sessRes.sessions ?? []);
+    } catch (e) {
+      setError(String(e));
     }
   };
 
@@ -116,205 +118,255 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   };
 
   useEffect(() => {
-    if (!session.ownerToken) return;
+    if (!auth.authenticated) return;
     if (tab === "my-node") void loadMyNode();
     if (tab === "connections") void loadConnections();
     if (tab === "updates") void loadUpdates();
-    if (tab === "settings") void loadDevices();
-  }, [tab, previewAs, session.ownerToken]);
+    if (tab === "settings") void loadSessionsAndKeys();
+  }, [tab, previewAs, auth.authenticated]);
 
-  if (tab === "settings" || (!session.ownerToken && tab !== "my-node")) {
+  if (!auth.authenticated) {
     return (
       <div>
-        <div className="between" style={{ marginBottom: 14 }}>
-          <h2 style={{ margin: 0 }}>Devices &amp; Keys</h2>
-          <button
-            className="btn btn-sm btn-primary"
-            onClick={async () => {
+        <h2>Sign In to {auth.handle || "Your Home Node"}</h2>
+        <div className="card" style={{ maxWidth: 480 }}>
+          <h4>Home-Node Session Login</h4>
+          <p className="muted">
+            Signing in sets an <code>HttpOnly</code> session cookie on{" "}
+            <strong className="mono">{auth.handle || window.location.host}</strong>. Your Home Node
+            signs all outbound identified visits on your behalf—zero private keys stored in browser
+            storage.
+          </p>
+          <form
+            style={{ display: "grid", gap: 10, marginTop: 12 }}
+            onSubmit={async (e) => {
+              e.preventDefault();
               setError("");
-              setNotice("");
               try {
-                const fresh = await reloadHomeNodeConfig();
-                onSessionSaved(fresh);
-                if (fresh.ownerToken) {
-                  await enrollDeviceWithHomeNode().catch(() => {});
-                  await loadDevices(fresh.ownerToken);
-                  setNotice(`Reloaded ${fresh.configPath || "~/.myu/desktop.json"} and synced desktop key.`);
-                } else {
-                  setNotice(`Reloaded ${fresh.configPath || "~/.myu/desktop.json"} (no ownerToken found).`);
-                }
-              } catch (e) {
-                setError(String(e));
+                const next = await loginWithOwnerToken(tokenInput);
+                setTokenInput("");
+                onAuthChanged(next);
+              } catch (err) {
+                setError(String(err));
               }
             }}
           >
-            Reload Config File
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={auth.handle || window.location.host}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+              style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
+            />
+            <label>
+              <div className="muted">Owner Token</div>
+              <input
+                className="input mono"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Paste ownerToken from myud config.json"
+                value={tokenInput}
+                onChange={(e) => setTokenInput(e.target.value)}
+                required
+              />
+            </label>
+            <button type="submit" className="btn btn-primary">
+              Sign In
+            </button>
+          </form>
+          {error && <p style={{ color: "var(--red)", marginTop: 10 }}>{error}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  if (tab === "settings") {
+    return (
+      <div>
+        <div className="between" style={{ marginBottom: 14 }}>
+          <h2 style={{ margin: 0 }}>Sessions &amp; Scoped Keys</h2>
+          <button className="btn btn-sm" onClick={() => void loadSessionsAndKeys()}>
+            Refresh
           </button>
         </div>
 
         <div className="card">
-          <div className="between" style={{ marginBottom: 8 }}>
-            <h4 style={{ margin: 0 }}>Home Node Configuration</h4>
-            <span className={`badge ${session.configLoaded && session.ownerToken ? "badge-green" : "badge-amber"}`}>
-              {session.configLoaded && session.ownerToken ? "Loaded from disk" : "Not configured"}
-            </span>
+          <div className="between" style={{ marginBottom: 6 }}>
+            <h4 style={{ margin: 0 }}>Home-Node Signing Custody</h4>
+            <span className="badge badge-green">Signed in to {auth.handle}</span>
           </div>
-          <p className="muted" style={{ marginBottom: 8 }}>
-            Managed via <code className="mono">{session.configPath || "~/.myu/desktop.json"}</code>{" "}
-            (or <code>MYU_DESKTOP_CONFIG</code>).
+          <p className="muted">
+            Identified visits and private media loads are signed server-side by{" "}
+            <code className="mono">{auth.handle}</code> (key <code>node-1</code>) using your
+            revocable <code>HttpOnly</code> browser session. Anonymous visits go directly from your
+            browser.
           </p>
-          {session.handle ? (
-            <div className="diff-box">
-              {`HANDLE:   ${session.handle}\nBASE URL: ${session.baseUrl}\nTOKEN:    ${session.ownerToken ? "configured (hidden)" : "missing"}`}
-            </div>
-          ) : (
-            <div className="diff-box">
-              {`// Create ${session.configPath || "~/.myu/desktop.json"}:\n{\n  "handle": "alice.dev",\n  "baseUrl": "https://alice.dev",\n  "ownerToken": "<token-from-myud>",\n  "allowLocalHttp": false\n}`}
-            </div>
-          )}
-          {notice && <p style={{ color: "var(--accent)", marginTop: 10 }}>{notice}</p>}
-          {error && <p style={{ color: "var(--red)", marginTop: 10 }}>{error}</p>}
+          {notice && <p style={{ color: "var(--accent)", marginTop: 8 }}>{notice}</p>}
+          {error && <p style={{ color: "var(--red)", marginTop: 8 }}>{error}</p>}
         </div>
 
-        {deviceIdentity && (
-          <div className="card">
-            <div className="between" style={{ marginBottom: 8 }}>
-              <h4 style={{ margin: 0 }}>Local Desktop Device Identity</h4>
-              {enrolledDevices.some(
-                (dk) =>
-                  dk.keyId === deviceIdentity.keyId &&
-                  dk.publicKey === deviceIdentity.publicKey
-              ) ? (
-                <span className="badge badge-green">Enrolled on {session.handle}</span>
-              ) : (
-                <span className="badge badge-amber">Not enrolled on {session.handle} yet</span>
-              )}
-            </div>
-            <div className="diff-box">
-              {`KEY ID:    ${deviceIdentity.keyId}\nSTORAGE:   ${deviceIdentity.storageBackend}\nPUBLICKEY: ${deviceIdentity.publicKey}`}
-            </div>
-          </div>
-        )}
-
-        {session.ownerToken && (
-          <div className="grid-2">
-            <div className="card">
-              <div className="between" style={{ marginBottom: 8 }}>
-                <h4 style={{ margin: 0 }}>Enrolled Device Keys ({enrolledDevices.length})</h4>
-                <button className="btn btn-sm" onClick={() => void loadDevices()}>Refresh</button>
-              </div>
-              {enrolledDevices.map((dk) => {
-                const scopes = dk.scopes && dk.scopes.length > 0 ? dk.scopes : ["owner:admin"];
-                return (
-                  <div
-                    key={dk.keyId}
-                    className="between"
-                    style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}
-                  >
-                    <div>
-                      <strong className="mono">{dk.keyId}</strong>
-                      <div className="row" style={{ marginTop: 4 }}>
-                        {scopes.map((sc) => (
-                          <span
-                            key={sc}
-                            className={`badge ${sc === "owner:admin" ? "badge-amber" : "badge-blue"}`}
-                          >
-                            {sc}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                    {dk.keyId !== "node-1" && (
-                      <button
-                        className="btn btn-sm btn-danger"
-                        onClick={async () => {
-                          setError("");
-                          try {
-                            await ownerRequest("DELETE", `/owner/devices/${dk.keyId}`);
-                            await loadDevices();
-                            setNotice(`Revoked device key ${dk.keyId}.`);
-                          } catch (e) {
-                            setError(String(e));
-                          }
-                        }}
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="card">
-              <h4>Enroll Scoped Agent / CLI Key</h4>
-              <p className="muted">
-                Delegate a least-privilege Ed25519 key for a headless agent or script. Scopes are
-                bound into the root-signed certificate (<code>rootSig</code>) and enforced by your
-                Home Node and external peers.
-              </p>
-              <div style={{ display: "grid", gap: 8 }}>
-                <input
-                  className="input mono"
-                  placeholder="agent-cli-1"
-                  value={agentKeyId}
-                  onChange={(e) => setAgentKeyId(e.target.value)}
-                />
-                <input
-                  className="input mono"
-                  placeholder="ed25519:base64-public-key..."
-                  value={agentPublicKey}
-                  onChange={(e) => setAgentPublicKey(e.target.value)}
-                />
-                <div className="row">
-                  {(["peer:visit", "owner:read", "steward:draft", "owner:admin"] as DeviceScope[]).map(
-                    (sc) => {
-                      const active = agentScopes.includes(sc);
-                      return (
-                        <label key={sc} className="row" style={{ gap: 4, fontSize: 12 }}>
-                          <input
-                            type="checkbox"
-                            checked={active}
-                            onChange={(e) => {
-                              setAgentScopes((prev) =>
-                                e.target.checked
-                                  ? [...prev, sc]
-                                  : prev.filter((item) => item !== sc)
-                              );
-                            }}
-                          />
-                          <code className="mono">{sc}</code>
-                        </label>
-                      );
-                    }
+        {/* Active Browser Sessions */}
+        <div className="card">
+          <h4>Active Browser Sessions ({sessions.length})</h4>
+          {sessions.length === 0 ? (
+            <p className="muted">No active browser sessions.</p>
+          ) : (
+            sessions.map((s) => (
+              <div
+                key={s.id}
+                className="between"
+                style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}
+              >
+                <div>
+                  <strong>{s.label}</strong>{" "}
+                  {s.id === auth.sessionId && (
+                    <span className="badge badge-green">This browser</span>
                   )}
+                  <div className="muted mono">
+                    {s.id} · last seen {new Date(s.lastSeenAt).toLocaleString()}
+                  </div>
                 </div>
                 <button
-                  className="btn btn-primary"
-                  disabled={!agentKeyId.trim() || !agentPublicKey.trim() || agentScopes.length === 0}
+                  className="btn btn-sm btn-danger"
                   onClick={async () => {
-                    setError("");
-                    setNotice("");
-                    try {
-                      await ownerRequest("POST", "/owner/devices", {
-                        keyId: agentKeyId.trim(),
-                        publicKey: agentPublicKey.trim(),
-                        scopes: agentScopes,
-                      });
-                      setAgentPublicKey("");
-                      await loadDevices();
-                      setNotice(`Enrolled scoped key ${agentKeyId.trim()} (${agentScopes.join(", ")}).`);
-                    } catch (e) {
-                      setError(String(e));
-                    }
+                    await ownerRequest("DELETE", `/owner/sessions/${s.id}`);
+                    await loadSessionsAndKeys();
+                    setNotice(`Revoked browser session ${s.id}.`);
                   }}
                 >
-                  Sign &amp; Enroll Scoped Key
+                  Revoke
                 </button>
               </div>
+            ))
+          )}
+        </div>
+
+        {/* Enrolled & Scoped CLI/Agent Keys */}
+        <div className="grid-2">
+          <div className="card">
+            <h4>Enrolled Device &amp; Agent Keys ({enrolledDevices.length})</h4>
+            {enrolledDevices.map((dk) => {
+              const scopes = dk.scopes && dk.scopes.length > 0 ? dk.scopes : ["owner:admin"];
+              return (
+                <div
+                  key={dk.keyId}
+                  className="between"
+                  style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}
+                >
+                  <div>
+                    <strong className="mono">{dk.keyId}</strong>
+                    <div className="row" style={{ marginTop: 4 }}>
+                      {scopes.map((sc) => (
+                        <span
+                          key={sc}
+                          className={`badge ${sc === "owner:admin" ? "badge-amber" : "badge-blue"}`}
+                        >
+                          {sc}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  {dk.keyId !== "node-1" && (
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={async () => {
+                        setError("");
+                        try {
+                          await ownerRequest("DELETE", `/owner/devices/${dk.keyId}`);
+                          await loadSessionsAndKeys();
+                          setNotice(`Revoked device key ${dk.keyId}.`);
+                        } catch (e) {
+                          setError(String(e));
+                        }
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="card">
+            <h4>Enroll Scoped Agent / CLI Key</h4>
+            <p className="muted">
+              Delegate a least-privilege Ed25519 key for <code>myu-cli</code> or an MCP agent.
+              Scopes are bound into the root-signed certificate (<code>rootSig</code>).
+            </p>
+            <div style={{ display: "grid", gap: 8 }}>
+              <input
+                className="input mono"
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                placeholder="agent-cli-1"
+                value={agentKeyId}
+                onChange={(e) => setAgentKeyId(e.target.value)}
+              />
+              <input
+                className="input mono"
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                placeholder="ed25519:base64-public-key..."
+                value={agentPublicKey}
+                onChange={(e) => setAgentPublicKey(e.target.value)}
+              />
+              <div className="row">
+                {(["peer:visit", "owner:read", "steward:draft", "owner:admin"] as DeviceScope[]).map(
+                  (sc) => {
+                    const active = agentScopes.includes(sc);
+                    return (
+                      <label key={sc} className="row" style={{ gap: 4, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={(e) => {
+                            setAgentScopes((prev) =>
+                              e.target.checked
+                                ? [...prev, sc]
+                                : prev.filter((item) => item !== sc)
+                            );
+                          }}
+                        />
+                        <code className="mono">{sc}</code>
+                      </label>
+                    );
+                  }
+                )}
+              </div>
+              <button
+                className="btn btn-primary"
+                disabled={!agentKeyId.trim() || !agentPublicKey.trim() || agentScopes.length === 0}
+                onClick={async () => {
+                  setError("");
+                  setNotice("");
+                  try {
+                    await ownerRequest("POST", "/owner/devices", {
+                      keyId: agentKeyId.trim(),
+                      publicKey: agentPublicKey.trim(),
+                      scopes: agentScopes,
+                    });
+                    setAgentPublicKey("");
+                    await loadSessionsAndKeys();
+                    setNotice(`Enrolled scoped key ${agentKeyId.trim()} (${agentScopes.join(", ")}).`);
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+              >
+                Sign &amp; Enroll Scoped Key
+              </button>
             </div>
           </div>
-        )}
+        </div>
       </div>
     );
   }
@@ -323,8 +375,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
     return (
       <div>
         <div className="between" style={{ marginBottom: 14 }}>
-          <h2 style={{ margin: 0 }}>My Node ({session.handle})</h2>
-          <button className="btn btn-sm" onClick={() => void loadMyNode()}>Refresh</button>
+          <h2 style={{ margin: 0 }}>My Node ({auth.handle})</h2>
+          <button className="btn btn-sm" onClick={() => void loadMyNode()}>
+            Refresh
+          </button>
         </div>
 
         {/* Preview As Switcher */}
@@ -342,6 +396,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
           <input
             className="input mono"
             style={{ width: 190 }}
+            autoComplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
             placeholder="circle:family or peer:bob.dev"
             value={previewAs}
             onChange={(e) => setPreviewAs(e.target.value)}
@@ -363,7 +421,12 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
               identified={false}
               allowedExternalOrigins={[]}
               onNavigate={onNavigateNode}
-              onInteract={async () => ({ status: 200, contentType: "application/json", body: "{}", sseChunks: [] })}
+              onInteract={async () => ({
+                status: 200,
+                contentType: "application/json",
+                body: "{}",
+                sseChunks: [],
+              })}
               onRequestIdentify={() => {}}
               onRequestGrant={() => {}}
             />
@@ -412,6 +475,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
             <div style={{ display: "grid", gap: 8 }}>
               <input
                 className="input mono"
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
                 value={editPath}
                 onChange={(e) => setEditPath(e.target.value)}
                 placeholder="/posts/hello.md"
@@ -432,6 +499,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
                 <input
                   className="input"
                   style={{ flex: 1 }}
+                  autoComplete="off"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
                   placeholder="Optional circles (comma-separated)"
                   value={editCircles}
                   onChange={(e) => setEditCircles(e.target.value)}
@@ -439,6 +510,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
               </div>
               <textarea
                 className="textarea"
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
                 value={editBody}
                 onChange={(e) => setEditBody(e.target.value)}
               />
@@ -495,11 +570,12 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
       <div>
         <div className="between" style={{ marginBottom: 14 }}>
           <h2 style={{ margin: 0 }}>Connections, Knocks &amp; AI Grants</h2>
-          <button className="btn btn-sm" onClick={() => void loadConnections()}>Refresh</button>
+          <button className="btn btn-sm" onClick={() => void loadConnections()}>
+            Refresh
+          </button>
         </div>
         {error && <div className="card" style={{ borderColor: "var(--red)" }}>{error}</div>}
 
-        {/* Pending Knocks with Visible Chain of Vouching */}
         <div className="card">
           <h4>Incoming Knocks ({knocks.filter((k) => k.status === "pending").length} pending)</h4>
           {knocks.length === 0 ? (
@@ -530,6 +606,7 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
                             tier: "friend",
                           });
                           await loadConnections();
+                          onRefreshRelationships();
                         }}
                       >
                         Approve (Friend)
@@ -542,6 +619,7 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
                             tier: "known",
                           });
                           await loadConnections();
+                          onRefreshRelationships();
                         }}
                       >
                         Approve (Known)
@@ -566,7 +644,6 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
           )}
         </div>
 
-        {/* One-Time Invite Generator */}
         <div className="card">
           <h4>Mint One-Time Invite Link</h4>
           <div className="row">
@@ -595,7 +672,6 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
           {inviteLink && <div className="diff-box">{inviteLink}</div>}
         </div>
 
-        {/* Active Scoped AI Service Grants */}
         <div className="card">
           <h4>Active Scoped Read Grants ({grants.length})</h4>
           {grants.length === 0 ? (
@@ -616,7 +692,7 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
                   onClick={async () => {
                     await ownerRequest("DELETE", `/owner/grants/${g.id}`);
                     await loadConnections();
-                    onRefreshGrants();
+                    onRefreshRelationships();
                   }}
                 >
                   Revoke Immediately
@@ -626,7 +702,6 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
           )}
         </div>
 
-        {/* Connected Peers */}
         <div className="card">
           <h4>Connected Peers ({peers.length})</h4>
           {peers.map((p) => (
@@ -653,12 +728,13 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
     );
   }
 
-  // Updates feed
   return (
     <div>
       <div className="between" style={{ marginBottom: 14 }}>
         <h2 style={{ margin: 0 }}>Updates &amp; Pings</h2>
-        <button className="btn btn-sm" onClick={() => void loadUpdates()}>Refresh</button>
+        <button className="btn btn-sm" onClick={() => void loadUpdates()}>
+          Refresh
+        </button>
       </div>
       {error && <div className="card" style={{ borderColor: "var(--red)" }}>{error}</div>}
       {updates.length === 0 ? (

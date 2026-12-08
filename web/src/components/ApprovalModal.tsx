@@ -42,7 +42,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
           <>
             <h3 style={{ margin: "0 0 8px" }}>Identify yourself to {modal.handle}?</h3>
             <p className="muted">
-              This will send Ed25519-signed identity headers from your desktop device key so{" "}
+              Your Home Node will sign this visit with its Ed25519 key so{" "}
               <strong className="mono">{modal.handle}</strong> can reveal content matching your
               trust tier.
             </p>
@@ -85,6 +85,10 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
             </p>
             <textarea
               className="textarea"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
               placeholder="Hi! We met at the Austin meetup..."
               value={note}
               onChange={(e) => setNote(e.target.value)}

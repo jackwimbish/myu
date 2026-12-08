@@ -16,10 +16,10 @@ Instead of broadcasting everything by default, **myu** starts private and lets y
 
 ## Project Status
 
-v0 prototype is built and verified across **Go**, **Rust (Tauri v2)**, and **TypeScript**, sharing cross-language golden test vectors under `spec/test-vectors/`:
+v0 prototype is built and verified across **Go** and **TypeScript**, sharing cross-language golden test vectors under `spec/test-vectors/`:
 
 - **Architecture & Design Doc**: [docs/design.html](docs/design.html) & wire spec [spec/protocol.md](spec/protocol.md)
-- **Home Node Server (`server/cmd/myud`)**: Single-binary Go daemon + pure-Go SQLite (`modernc.org/sqlite`), portable `.tar.gz` node archive, semantic-path ACLs, addressable revisions, host-owned DM threads, `subscribe`/targeted `ping`s, mutual-vouch knock badges, Public HTML fallback, and Home-Node Steward agent with 1-click approval cards.
-- **Reference External AI Node (`server/cmd/book-curator`)**: Standalone AI service node demonstrating signed visits, SSE streaming on `POST /myu/interact`, scoped read grants, and an embedded sandboxed widget.
+- **Home Node Server + Embedded Web Browser (`server/cmd/myud`)**: Single-binary Go daemon + pure-Go SQLite (`modernc.org/sqlite`) embedding the React/TypeScript browser at `/app/`. Features a portable `.tar.gz` node archive, semantic-path ACLs, addressable revisions, host-owned DM threads, `subscribe`/targeted `ping`s, mutual-vouch knock badges, stateless Peer Protocol CORS, `HttpOnly` browser sessions + Home-Node signing proxy (`/owner/proxy/*`), Public HTML fallback (`GET /`), and Home-Node Steward agent with 1-click approval cards.
+- **Browser Client Source (`web/`)**: React + TypeScript node browser compiled into `server/internal/webui/dist` (zero install, works on laptop & mobile, anonymous direct CORS browsing + Home-Node-signed identified visits, sandboxed `srcdoc` widgets with 4-method bridge, "Preview As" lens, session & scoped key management, and collapsible Steward drawer).
+- **Reference External AI Node (`server/cmd/book-curator`)**: Standalone AI service node demonstrating signed visits, SSE streaming on `POST /myu/interact`, scoped read grants, persistent keys, and an embedded sandboxed widget.
 - **Headless CLI & MCP Server (`server/cmd/myu-cli`)**: Zero-dependency Go CLI & MCP stdio server using root-signed **scoped device keys** (`owner:admin`, `owner:read`, `peer:visit`, `steward:draft`).
-- **Desktop Browser (`desktop/`)**: Tauri v2 + React/TypeScript browser with OS Keychain device keys, `myu-sandbox://` real HTTP CSP + authenticated media proxy, trusted anti-spoofing chrome, "Preview As" lens, and collapsible Steward drawer.

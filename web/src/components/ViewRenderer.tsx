@@ -1,6 +1,5 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useMemo, useEffect, useRef, useState } from "react";
 import type { Block, InteractResult, Manifest, ViewResponse } from "../protocol/types";
-import { registerSandboxView } from "../bridge/client";
 
 interface ViewRendererProps {
   manifest: Manifest | null;
@@ -16,16 +15,54 @@ interface ViewRendererProps {
 const PROMPT_COOLDOWN_MS = 3000;
 
 /**
+ * Builds a strict Content-Security-Policy string for sandboxed iframes:
+ * blocks all outbound network requests by default (`connect-src 'none'`), and selectively
+ * allows validated HTTPS origins ONLY when the visitor opted in via trusted chrome.
+ */
+function buildSandboxCSP(allowedExternalOrigins: string[]): string {
+  const extras: string[] = [];
+  for (const raw of allowedExternalOrigins) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol === "https:") {
+        const origin = u.origin;
+        if (!extras.includes(origin)) extras.push(origin);
+      }
+    } catch {
+      // ignore invalid URLs
+    }
+  }
+  if (extras.length === 0) {
+    return "default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'";
+  }
+  const extraStr = extras.join(" ");
+  return `default-src 'none'; connect-src 'none'; img-src blob: data: ${extraStr}; media-src blob: data: ${extraStr}; font-src data: ${extraStr}; style-src 'unsafe-inline' ${extraStr}; script-src 'unsafe-inline' ${extraStr}; frame-src ${extraStr}`;
+}
+
+function wrapSandboxedHTML(rawHtml: string, allowedExternalOrigins: string[]): string {
+  const csp = buildSandboxCSP(allowedExternalOrigins).replace(/"/g, "&quot;");
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+  // Strip any untrusted <base> or conflicting CSP meta tags, then inject our CSP first in <head>.
+  const cleaned = rawHtml
+    .replace(/<meta[^>]*http-equiv=["']?content-security-policy["']?[^>]*>/gi, "")
+    .replace(/<base[^>]*>/gi, "");
+  if (/<head[^>]*>/i.test(cleaned)) {
+    return cleaned.replace(/<head[^>]*>/i, (m) => `${m}${meta}`);
+  }
+  if (/<html[^>]*>/i.test(cleaned)) {
+    return cleaned.replace(/<html[^>]*>/i, (m) => `${m}<head>${meta}</head>`);
+  }
+  return `<!doctype html><html><head>${meta}</head><body>${cleaned}</body></html>`;
+}
+
+/**
  * Sandboxed iframe wrapper implementing the strict 4-method postMessage bridge
- * (navigate, interact, requestIdentify, requestGrant) with cooldown rate-limiting
- * and real HTTP CSP via Tauri's `myu-sandbox://` custom protocol handler.
+ * (navigate, interact, requestIdentify, requestGrant) with cooldown rate-limiting.
  */
 const SandboxedFrame: React.FC<{
   viewId: string;
   html: string;
   height: number;
-  nodeEndpoint: string;
-  identified: boolean;
   allowedExternalOrigins: string[];
   onNavigate: (target: string) => void;
   onInteract: (payload: Record<string, unknown>, streamSse?: boolean) => Promise<InteractResult>;
@@ -35,8 +72,6 @@ const SandboxedFrame: React.FC<{
   viewId,
   html,
   height,
-  nodeEndpoint,
-  identified,
   allowedExternalOrigins,
   onNavigate,
   onInteract,
@@ -45,21 +80,11 @@ const SandboxedFrame: React.FC<{
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastPromptAtRef = useRef<number>(0);
-  const [sandboxUrl, setSandboxUrl] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    registerSandboxView(viewId, html, nodeEndpoint, identified, allowedExternalOrigins)
-      .then((url) => {
-        if (active) setSandboxUrl(url);
-      })
-      .catch(() => {
-        if (active) setSandboxUrl(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [viewId, html, nodeEndpoint, identified, allowedExternalOrigins]);
+  const srcDoc = useMemo(
+    () => wrapSandboxedHTML(html, allowedExternalOrigins),
+    [html, allowedExternalOrigins]
+  );
 
   useEffect(() => {
     const handler = async (ev: MessageEvent) => {
@@ -69,10 +94,7 @@ const SandboxedFrame: React.FC<{
 
       const reply = (result: unknown, error?: string) => {
         if (msg.id) {
-          iframeRef.current?.contentWindow?.postMessage(
-            { id: msg.id, result, error },
-            "*"
-          );
+          iframeRef.current?.contentWindow?.postMessage({ id: msg.id, result, error }, "*");
         }
       };
 
@@ -133,19 +155,6 @@ const SandboxedFrame: React.FC<{
     return () => window.removeEventListener("message", handler);
   }, [onNavigate, onInteract, onRequestIdentify, onRequestGrant]);
 
-  if (sandboxUrl) {
-    return (
-      <iframe
-        ref={iframeRef}
-        title={`sandbox-${viewId}`}
-        className="sandbox-frame"
-        style={{ height }}
-        sandbox="allow-scripts"
-        src={sandboxUrl}
-      />
-    );
-  }
-
   return (
     <iframe
       ref={iframeRef}
@@ -153,7 +162,7 @@ const SandboxedFrame: React.FC<{
       className="sandbox-frame"
       style={{ height }}
       sandbox="allow-scripts"
-      srcDoc={html}
+      srcDoc={srcDoc}
     />
   );
 };
@@ -161,7 +170,6 @@ const SandboxedFrame: React.FC<{
 export const ViewRenderer: React.FC<ViewRendererProps> = ({
   manifest,
   view,
-  identified,
   allowedExternalOrigins,
   onNavigate,
   onInteract,
@@ -173,16 +181,12 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
   const [actionOutput, setActionOutput] = useState<string>("");
   const [actionInput, setActionInput] = useState<string>("{}");
 
-  const nodeEndpoint = manifest?.endpoint ?? "";
-
   if (view.mode === "sandbox" && view.html) {
     return (
       <SandboxedFrame
         viewId={`full-${(manifest?.handle ?? "node").replace(/[^a-z0-9]/gi, "-")}`}
         html={view.html}
         height={640}
-        nodeEndpoint={nodeEndpoint}
-        identified={identified}
         allowedExternalOrigins={allowedExternalOrigins}
         onNavigate={onNavigate}
         onInteract={onInteract}
@@ -279,13 +283,15 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
         return (
           <section key={idx} className="card">
             <h4>{b.heading || "Chat"}</h4>
-            {chatLog.length > 0 && (
-              <div className="diff-box">{chatLog.join("\n")}</div>
-            )}
+            {chatLog.length > 0 && <div className="diff-box">{chatLog.join("\n")}</div>}
             <div className="row">
               <input
                 className="input"
                 style={{ flex: 1 }}
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
                 placeholder="Write a message..."
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
@@ -298,7 +304,10 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
                   setChatText("");
                   setChatLog((prev) => [...prev, `You: ${text}`]);
                   try {
-                    const res = await onInteract({ type: "message", text }, manifest?.kind === "agent");
+                    const res = await onInteract(
+                      { type: "message", text },
+                      manifest?.kind === "agent"
+                    );
                     const reply = res.sseChunks.length > 0 ? res.sseChunks.join(" ") : res.body;
                     setChatLog((prev) => [...prev, `${manifest?.displayName || "Node"}: ${reply}`]);
                   } catch (e) {
@@ -318,6 +327,10 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
             <h4>Action: <code className="mono">{b.action}</code></h4>
             <textarea
               className="textarea"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-bwignore="true"
               value={actionInput}
               onChange={(e) => setActionInput(e.target.value)}
             />
@@ -357,8 +370,6 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
               viewId={`widget-${(manifest?.handle ?? "node").replace(/[^a-z0-9]/gi, "-")}-${idx}`}
               html={b.html ?? ""}
               height={b.height ?? 240}
-              nodeEndpoint={nodeEndpoint}
-              identified={identified}
               allowedExternalOrigins={allowedExternalOrigins}
               onNavigate={onNavigate}
               onInteract={onInteract}
@@ -386,7 +397,11 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
         <section className="card">
           <h4>Advertised Capabilities</h4>
           {manifest.capabilities.map((cap) => (
-            <div key={cap.name} className="between" style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}>
+            <div
+              key={cap.name}
+              className="between"
+              style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}
+            >
               <div>
                 <strong className="mono">{cap.name}</strong>
                 <div className="muted">{cap.description}</div>

@@ -338,7 +338,7 @@
       <div class="meta-row">
         <span><strong>Status:</strong> v0 Architecture Complete — Ready for Prototype</span>
         <span>•</span>
-        <span><strong>Last Updated:</strong> 2026-12-02</span>
+        <span><strong>Last Updated:</strong> 2026-12-07</span>
       </div>
     </header>
 
@@ -651,19 +651,19 @@
         <strong>Anti-Prompt-Spam Guardrail:</strong> <code>requestIdentify</code> and <code>requestGrant</code> are strictly user-gesture gated and rate-limited by the browser host so a malicious widget cannot auto-pop permission modals on page load or trap the user in a loop.
       </p>
 
-      <h4>3.3 Trusted Chrome, Authenticated Media Proxy &amp; Strict CSP</h4>
+      <h4>3.3 Trusted Chrome, Home-Node Media Proxy &amp; Strict CSP</h4>
       <ul>
         <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node kind (<code>Human</code> vs <code>AI Service</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
         <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
-        <li><strong>Browser-Proxied Authenticated Media:</strong> Because <code>&lt;img&gt;</code> tags and opaque-origin iframes cannot attach <code>X-Myu-Signature</code> headers, the <code>myu</code> browser fetches permitted <code>GET /assets/:id</code> resources on the view's behalf (with signed headers) and exposes them via <code>blob:</code> URLs or a dedicated local sandbox protocol handler (e.g., <code>myu-sandbox://&lt;view-id&gt;/assets/:id</code>). Private photos remain revocable and never leak across nodes.</li>
-        <li><strong>Real HTTP CSP with Opt-In External Resources:</strong> Sandboxed views are served by the desktop browser's local sandbox protocol handler with strict default HTTP <code>Content-Security-Policy</code> headers (<code>default-src 'none'; connect-src 'none'; img-src 'self' blob: data:; media-src 'self' blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) so unknown nodes can never leak visitor IPs or load third-party trackers silently. Nodes may declare external origins (CDNs, fonts, media embeds) in their view manifest; the browser exposes click-to-load safe embeds or a native chrome opt-in ("Allow external resources for this node" — per-session or remembered) that selectively relaxes CSP for trusted nodes.</li>
+        <li><strong>Home-Node Authenticated Media Proxy:</strong> Because <code>&lt;img&gt;</code> tags cannot attach <code>X-Myu-Signature</code> headers, identified private assets (<code>GET /myu/assets/:id</code>) stream through the user's Home Node proxy (<code>GET /owner/proxy/asset</code>, authorized by the browser's <code>HttpOnly</code> session cookie) while the Home Node attaches its signed headers server-side. Private photos remain revocable and never leak across nodes.</li>
+        <li><strong>Strict Sandbox CSP with Opt-In External Resources:</strong> Sandboxed views render inside origin-isolated iframes (<code>sandbox="allow-scripts"</code>) with strict default CSP (<code>default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) so unknown nodes can never leak visitor IPs or load third-party trackers silently. Nodes may declare external origins (CDNs, fonts, media embeds) in their view manifest; the browser exposes a native chrome opt-in ("Allow external resources for this node" — per-session) that selectively relaxes CSP for validated HTTPS origins.</li>
       </ul>
 
-      <h4>3.4 Hybrid Client Architecture (Desktop-First + Public HTML Fallback + Headless Agent Access)</h4>
+      <h4>3.4 Client Architecture (Home-Node-Served Web Browser + Public HTML Fallback + Headless Agent Access)</h4>
       <ul>
-        <li><strong>Privileged Desktop Browser (Primary):</strong> A desktop app (Tauri) is the flagship human <code>myu</code> experience—providing OS Keychain device key storage, direct cross-origin requests with no CORS friction, true anonymous browsing, custom <code>myu-sandbox://</code> HTTP CSP + authenticated media proxying, and the full Steward / "Preview As" workspace.</li>
-        <li><strong>Lightweight Public HTML Fallback:</strong> Nodes optionally render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) so links shared on the open web work instantly with zero install, paired with an <em>Open in myu</em> deep link (<code>myu://jack.dev</code>) to unlock identified tiers, interactive widgets, and full desktop capabilities.</li>
-        <li><strong>Headless Agent Access (<code>myu-cli</code> &amp; MCP Server):</strong> Agents never need the desktop browser—they speak the stateless Ed25519 HTTP/JSON/Markdown protocol directly (either as autonomous <code>kind: "agent"</code> nodes or via delegated, revocable scoped device keys). A thin <code>myu-cli</code> and MCP server wrapper exposes browsing (<code>GET /docs</code>), capability discovery (<code>myu.json</code>), and interactions (<code>POST /interact</code>) so any external LLM agent or script can participate natively with zero boilerplate.</li>
+        <li><strong>Home-Node-Served Web Browser (Primary — <code>/app/</code>):</strong> The React/TypeScript browser client is embedded directly inside the single <code>myud</code> Go binary via <code>//go:embed</code> (zero install, works on desktop &amp; mobile immediately, zero Home-Node pairing config). Users sign in with a revocable <code>HttpOnly; SameSite=Strict</code> browser session—holding zero Ed25519 private keys in browser storage. <strong>Anonymous visits</strong> fetch directly from the browser via stateless Peer Protocol CORS (so even multi-user hosts never observe anonymous browsing); <strong>identified visits</strong> route through the Home Node's signing proxy (<code>/owner/proxy/*</code>), signed server-side by the node's device key.</li>
+        <li><strong>Lightweight Public HTML Fallback (<code>GET /</code>):</strong> Nodes render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) so links shared on the open web work instantly, paired with a link to <code>/app/</code>.</li>
+        <li><strong>Headless Agent Access (<code>myu-cli</code> &amp; MCP Server):</strong> Agents never need the web browser—they speak the stateless Ed25519 HTTP/JSON/Markdown protocol directly (either as autonomous <code>kind: "agent"</code> nodes or via delegated, revocable root-signed scoped device keys). <code>myu-cli</code> ships both a scriptable CLI and a zero-dependency MCP stdio server.</li>
       </ul>
     </section>
 
@@ -744,18 +744,17 @@
     </section>
 
     <section id="prototype">
-      <h3>v0 Prototype Plan &amp; Next Milestones <span class="badge badge-decided">v0 Built</span></h3>
+      <h3>v0 Prototype Architecture <span class="badge badge-decided">v0 Built</span></h3>
       <p>
-        Concrete v0 stack (<strong>Go + SQLite</strong> Home Node server + <strong>Tauri/TypeScript</strong> desktop
-        browser) and build order—designed so the full end-to-end loop (human node + external AI service node +
-        <code>myu</code> desktop browser) runs locally from day one:
+        Streamlined 2-language v0 stack (<strong>Go + SQLite</strong> single-binary Home Node + embedded
+        <strong>React/TypeScript</strong> web browser) with zero install and mobile-ready HTTPS access:
       </p>
       <ol>
-        <li><strong>Protocol Spec &amp; Cross-Language Golden Test Vectors (<code>spec/</code>):</strong> Canonical JSON schemas and shared test vectors (handle parsing, Ed25519 root/device cert signatures, canonical HTTP request signing with query &amp; POST nonces, and semantic-path ACL evaluation) verified identically across Go, Rust, and TypeScript.</li>
-        <li><strong>Reference Home Node Server (<code>server/</code> — Go + SQLite):</strong> Single-binary Go daemon (<code>myud</code>) backed by pure-Go SQLite inside a single portable node directory (with archive export/import), addressable revision snapshots, SSRF-safe <code>net.Dialer.Control</code> manifest resolver, 5-endpoint Peer Node Protocol + Owner API, host-owned DM/chat threads, <code>subscribe</code>/targeted <code>ping</code>, mutual-vouch knock enrichment, lightweight public HTML fallback (<code>html/template</code>), and home-node hosted Steward agent with deterministic 1-click approval cards.</li>
-        <li><strong>Reference External AI Service Node (<code>server/examples/bookcurator/</code>):</strong> Standalone external HTTP service demonstrating signed visits, SSE streaming on <code>POST /interact</code>, scoped doc reads back to a user's node, and a custom sandboxed widget.</li>
-        <li><strong><code>myu</code> Desktop Browser Client (<code>desktop/</code> — Tauri + React/TypeScript):</strong> Privileged Tauri desktop app (Rust shell for OS Keychain device keys, direct non-CORS HTTP, and <code>myu-sandbox://</code> custom protocol handler for real HTTP CSP + authenticated <code>/assets/:id</code> media proxy) + React/TS workspace (left rail, trusted chrome, Layered View renderer with opt-in external origins, "Preview As" lens, mutual-vouch knock cards, and Steward drawer).</li>
-        <li><strong>Next — Scoped Device Keys &amp; Headless Agent Tooling (<code>myu-cli</code> / MCP Server):</strong> Add optional root-signed <code>scopes</code> to <code>DeviceKey</code> certificates (separating <code>peer:visit</code> / <code>steward:draft</code> from <code>owner:admin</code>) and ship a thin Go <code>myu-cli</code> + MCP server so external LLM agents and scripts can interact with any <code>myu</code> node headlessly without the desktop client.</li>
+        <li><strong>Protocol Spec &amp; Cross-Language Golden Test Vectors (<code>spec/</code>):</strong> Canonical wire spec and shared test vectors (handle parsing, Ed25519 root/scoped-device cert signatures, canonical HTTP request signing with query &amp; POST nonces, and semantic-path ACL evaluation) verified across Go and TypeScript.</li>
+        <li><strong>Reference Home Node Server + Embedded Web UI (<code>server/cmd/myud</code> — Go + SQLite):</strong> Single-binary Go daemon backed by pure-Go SQLite inside a portable node directory (archive export/import), addressable revisions, SSRF-safe <code>net.Dialer.Control</code> manifest resolver, 5-endpoint Peer Node Protocol with stateless CORS, revocable <code>HttpOnly</code> browser sessions + Home-Node signing proxy (<code>/owner/proxy/*</code>), host-owned DM/chat threads, <code>subscribe</code>/targeted <code>ping</code>, mutual-vouch knock enrichment, Public HTML fallback (<code>GET /</code>), embedded React browser (<code>/app/</code>), and Home-Node Steward with deterministic 1-click approval cards.</li>
+        <li><strong>Browser Client Source (<code>web/</code> — React + TypeScript):</strong> Builds directly into <code>server/internal/webui/dist</code>; supports direct anonymous CORS browsing, Home-Node-signed identified visits, Layered View renderer with sandboxed 4-method bridge + opt-in external origins, "Preview As" lens, mutual-vouch knock cards, session/key revocation, and collapsible Steward drawer.</li>
+        <li><strong>Reference External AI Service Node (<code>server/cmd/book-curator</code>):</strong> Standalone external HTTP service with persistent keys, Peer CORS, signed visits, SSE streaming on <code>POST /myu/interact</code>, scoped doc reads back to a user's node, and an embedded sandboxed widget.</li>
+        <li><strong>Headless CLI &amp; MCP Server (<code>server/cmd/myu-cli</code>):</strong> Zero-dependency Go CLI and MCP stdio server authenticating via least-privilege root-signed scoped device keys (<code>owner:admin</code>, <code>owner:read</code>, <code>peer:visit</code>, <code>steward:draft</code>).</li>
       </ol>
     </section>
 
@@ -863,7 +862,12 @@
           <tr>
             <td>2026-12-02</td>
             <td>Headless Agent Access &amp; Scoped Device Keys</td>
-            <td>Documented first-class headless agent access without the desktop browser, planned root-signed <code>scopes</code> on <code>DeviceKey</code> certificates (least-privilege agent delegation vs. <code>owner:admin</code>), and a thin <code>myu-cli</code> + MCP server wrapper as the next milestone after v0.</td>
+            <td>Implemented first-class headless agent access via <code>myu-cli</code> + MCP stdio server and root-signed <code>scopes</code> on <code>DeviceKey</code> certificates (<code>owner:admin</code>, <code>owner:read</code>, <code>peer:visit</code>, <code>steward:draft</code>).</td>
+          </tr>
+          <tr>
+            <td>2026-12-07</td>
+            <td>Switch to Home-Node-Served Browser Client</td>
+            <td>Replaced the Tauri/Rust desktop shell with a React/TS web browser embedded directly inside <code>myud</code> at <code>/app/</code> (<code>//go:embed</code>). Added stateless Peer Protocol CORS (keeping anonymous visits direct from the browser), revocable <code>HttpOnly</code> browser sessions in SQLite, and a Home-Node signing proxy (<code>/owner/proxy/*</code>) so browsers hold zero private keys while working seamlessly across desktop and mobile.</td>
           </tr>
         </tbody>
       </table>

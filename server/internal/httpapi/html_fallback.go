@@ -49,7 +49,7 @@ var publicFallbackTmpl = template.Must(template.New("public").Parse(`<!doctype h
       <span class="pill">{{.Kind}}</span>
       <span class="muted"> · Public Fallback Preview</span>
     </div>
-    <a class="open-btn" href="myu://{{.Handle}}">Open in myu</a>
+    <a class="open-btn" href="/app/">Open myu Browser</a>
   </header>
   <main>
     {{range .View.Blocks}}

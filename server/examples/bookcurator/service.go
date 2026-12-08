@@ -119,15 +119,28 @@ func newServiceWithKeys(handle, endpoint string, rootPriv, devPriv ed25519.Priva
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	cors := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Accept, If-None-Match, X-Myu-Actor, X-Myu-Key-Id, X-Myu-Timestamp, X-Myu-Nonce, X-Myu-Signature")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			next(w, r)
+		}
+	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;background:#0f1115;color:#e6ebf5;padding:40px;max-width:680px;margin:auto"><h1>Book Curator AI</h1><p>External <code>myu</code> AI Service Node (<code>%s</code>).</p><p><a style="color:#34d399" href="myu://%s">Open in myu</a> · <a style="color:#60a5fa" href="/.well-known/myu.json">Manifest</a></p></body></html>`, s.Handle, s.Handle)
 	})
-	mux.HandleFunc("GET /.well-known/myu.json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /.well-known/myu.json", cors(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.Manifest)
-	})
-	mux.HandleFunc("GET /myu/view", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("OPTIONS /.well-known/myu.json", cors(func(http.ResponseWriter, *http.Request) {}))
+	mux.HandleFunc("GET /myu/view", cors(func(w http.ResponseWriter, r *http.Request) {
 		view := myucore.ViewResponse{
 			Mode:  "blocks",
 			Title: "Book Curator AI",
@@ -139,8 +152,10 @@ func (s *Service) Handler() http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(view)
-	})
-	mux.HandleFunc("POST /myu/interact", s.handleInteract)
+	}))
+	mux.HandleFunc("OPTIONS /myu/view", cors(func(http.ResponseWriter, *http.Request) {}))
+	mux.HandleFunc("POST /myu/interact", cors(s.handleInteract))
+	mux.HandleFunc("OPTIONS /myu/interact", cors(func(http.ResponseWriter, *http.Request) {}))
 	return mux
 }
 

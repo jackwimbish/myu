@@ -183,6 +183,10 @@ export const StewardDrawer: React.FC<StewardDrawerProps> = ({
         <textarea
           className="textarea"
           style={{ minHeight: 64 }}
+          autoComplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
           placeholder="Ask your Steward..."
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
