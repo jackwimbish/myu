@@ -1,0 +1,142 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="myu" />
+  <link rel="manifest" href="/app/static/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/app/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/app/static/icon-192.png" />
+  <link rel="stylesheet" href="/app/static/style.css" />
+  <title>{{.PageTitle}} — myu</title>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Left Rail -->
+    <aside class="left-rail">
+      <div class="brand">
+        <div class="brand-icon">M</div>
+        <div>
+          <h1>myu</h1>
+          <span>{{.HomeHandle}}</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="rail-group-title">Workspace</div>
+        <a class="rail-btn {{if eq .ActiveTab "browse"}}active{{end}}" href="/app/">
+          <span>Browse Nodes</span>
+        </a>
+        <a class="rail-btn {{if eq .ActiveTab "my-node"}}active{{end}}" href="/app/my-node">
+          <span>My Node</span>
+          <span class="badge badge-muted">Preview As</span>
+        </a>
+        <a class="rail-btn {{if eq .ActiveTab "connections"}}active{{end}}" href="/app/connections">
+          <span>Connections &amp; Trust</span>
+          {{if gt .PendingKnocks 0}}<span class="badge badge-green">{{.PendingKnocks}}</span>{{end}}
+        </a>
+        <a class="rail-btn {{if eq .ActiveTab "updates"}}active{{end}}" href="/app/updates">
+          <span>Updates</span>
+        </a>
+        <a class="rail-btn {{if eq .ActiveTab "settings"}}active{{end}}" href="/app/settings">
+          <span>Passkeys &amp; Keys</span>
+        </a>
+      </div>
+
+      {{if .PinnedNodes}}
+        <div>
+          <div class="rail-group-title">Pinned Nodes</div>
+          {{range .PinnedNodes}}
+            <a class="rail-btn" href="/app/?visit={{urlquery .Handle}}">
+              <span>{{.Label}}</span>
+              <span class="muted mono">{{.Handle}}</span>
+            </a>
+          {{end}}
+        </div>
+      {{end}}
+
+      <div style="margin-top: auto; display: grid; gap: 8px;">
+        <div class="between" style="font-size: 12px; padding: 0 4px;">
+          <span class="muted">Event Stream</span>
+          <span id="sse-status-badge" class="badge badge-muted">Connecting</span>
+        </div>
+        <button id="steward-toggle-btn" type="button" class="btn" style="width: 100%;" onclick="myuToggleSteward()">
+          Hide Steward Drawer
+        </button>
+        <form method="POST" action="/app/logout" style="margin: 0;">
+          <button type="submit" class="btn btn-sm" style="width: 100%;">Sign Out</button>
+        </form>
+      </div>
+    </aside>
+
+    <!-- Main Viewport Column -->
+    <div class="main-col">
+      <form class="address-bar" method="GET" action="/app/" autocomplete="off">
+        <span class="muted mono">node</span>
+        <input
+          class="address-input"
+          type="search"
+          name="visit"
+          value="{{.Address}}"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          placeholder="alice.dev, bob@myu.social, or an HTTPS node URL"
+        />
+        <button type="submit" class="btn btn-primary">Visit</button>
+      </form>
+
+      {{if eq .ActiveTab "browse"}}
+        {{template "trusted_chrome" .}}
+      {{end}}
+
+      <main id="main-viewport" class="viewport">
+        <div
+          id="live-toast"
+          class="card between live-toast"
+          onclick="const t=this.dataset.target; this.classList.remove('visible'); if(t==='steward'){const s=document.getElementById('app-shell'); if(s) s.classList.remove('steward-closed');} else if(t){window.location.href=t;}"
+        >
+          <div>
+            <span id="live-toast-kind" class="badge badge-green" style="margin-right: 8px;">Live</span>
+            <strong id="live-toast-text"></strong>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="event.stopPropagation(); document.getElementById('live-toast').classList.remove('visible');">
+            Dismiss
+          </button>
+        </div>
+
+        {{if eq .ActiveTab "browse"}}
+          {{template "browse_body" .}}
+        {{else if eq .ActiveTab "my-node"}}
+          {{template "my_node_body" .}}
+        {{else if eq .ActiveTab "connections"}}
+          {{template "connections_body" .}}
+        {{else if eq .ActiveTab "updates"}}
+          {{template "updates_body" .}}
+        {{else if eq .ActiveTab "settings"}}
+          {{template "settings_body" .}}
+        {{end}}
+      </main>
+    </div>
+
+    <!-- Collapsible Steward Drawer -->
+    <aside class="steward-drawer" aria-label="Steward drawer">
+      {{template "steward_drawer" .}}
+    </aside>
+  </div>
+
+  <div id="modal-root">
+    {{if .InitialModal}}
+      {{template "modal_content" .InitialModal}}
+    {{end}}
+  </div>
+
+  <script src="/app/static/htmx.min.js"></script>
+  <script src="/app/static/app.js"></script>
+</body>
+</html>
+{{end}}

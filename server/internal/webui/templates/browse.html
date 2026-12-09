@@ -1,0 +1,253 @@
+{{define "trusted_chrome"}}
+<div class="trusted-chrome" role="region" aria-label="Trusted node identity bar">
+  {{if .Manifest}}
+    <div class="trusted-chrome-left">
+      <span class="mono" style="font-weight: 700;">{{.Manifest.Handle}}</span>
+      <span class="badge {{if eq .Manifest.Kind "agent"}}badge-blue{{else}}badge-green{{end}}">
+        {{if eq .Manifest.Kind "agent"}}AI Service{{else}}Human Node{{end}}
+      </span>
+      <span class="badge {{if .Identified}}badge-green{{else}}badge-muted{{end}}">
+        {{if .Identified}}Identified (Signed){{else}}Anonymous (IP-Private Proxy){{end}}
+      </span>
+      {{if gt .NodeGrantCount 0}}
+        <span class="badge badge-amber">{{.NodeGrantCount}} active grant{{if ne .NodeGrantCount 1}}s{{end}}</span>
+      {{end}}
+      {{if .DeclaredOrigins}}
+        {{if .ExternalOriginsAllowed}}
+          <form method="POST" action="/app/origins/revoke" style="margin: 0;">
+            <input type="hidden" name="rootKey" value="{{.Manifest.RootKey}}" />
+            <input type="hidden" name="returnTo" value="{{.CurrentBrowseURL}}" />
+            <button type="submit" class="btn btn-sm btn-primary">
+              External Origins Allowed ({{len .DeclaredOrigins}})
+            </button>
+          </form>
+        {{else}}
+          <button
+            type="button"
+            class="btn btn-sm"
+            hx-get="/app/modal/origins?handle={{urlquery .Manifest.Handle}}&rootKey={{urlquery .Manifest.RootKey}}&origins={{urlquery .DeclaredOriginsCSV}}&returnTo={{urlquery .CurrentBrowseURL}}"
+            hx-target="#modal-root"
+            hx-swap="innerHTML"
+          >
+            Blocked External Origins ({{len .DeclaredOrigins}}) — Opt In
+          </button>
+        {{end}}
+      {{end}}
+    </div>
+    <div class="trusted-chrome-right">
+      <button
+        type="button"
+        class="btn btn-sm"
+        hx-get="/app/modal/knock?handle={{urlquery .Manifest.Handle}}&endpoint={{urlquery .Manifest.Endpoint}}"
+        hx-target="#modal-root"
+        hx-swap="innerHTML"
+      >
+        Knock
+      </button>
+      {{if .Identified}}
+        <a class="btn btn-sm" href="/app/?visit={{urlquery .Manifest.Handle}}&amp;identify=0">
+          Switch to Anonymous
+        </a>
+      {{else}}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          hx-get="/app/modal/identify?handle={{urlquery .Manifest.Handle}}"
+          hx-target="#modal-root"
+          hx-swap="innerHTML"
+        >
+          Identify as Me
+        </button>
+      {{end}}
+    </div>
+  {{else}}
+    <div class="trusted-chrome-left">
+      <span class="badge badge-muted">No node loaded</span>
+      <span class="muted">Enter any handle above or click a pinned node on the left.</span>
+    </div>
+  {{end}}
+</div>
+{{end}}
+
+{{define "browse_body"}}
+  {{if .Notice}}
+    <div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>
+  {{end}}
+  {{if .VisitError}}
+    <div class="card" style="border-color: var(--red);">
+      <strong>Unable to load node</strong>
+      <p class="muted" style="margin-top: 4px;">{{.VisitError}}</p>
+    </div>
+  {{end}}
+
+  {{if .View}}
+    {{template "render_view" .ViewCtx}}
+  {{else if not .VisitError}}
+    <div class="card">
+      <h3>Welcome to myu</h3>
+      <p class="muted">
+        Signed in to <code class="mono">{{.HomeHandle}}</code>. Enter any node handle above—or click
+        a pinned node—to browse with IP-private proxying and opt-in Ed25519 signing.
+      </p>
+    </div>
+  {{end}}
+{{end}}
+
+{{define "render_view"}}
+  {{if and (eq .View.Mode "sandbox") .View.HTML}}
+    <iframe
+      title="sandbox-{{.Handle}}"
+      class="sandbox-frame"
+      style="height: 640px;"
+      sandbox="allow-scripts"
+      data-handle="{{.Handle}}"
+      data-endpoint="{{.Endpoint}}"
+      data-rootkey="{{.RootKey}}"
+      data-identified="{{if .Identified}}1{{else}}0{{end}}"
+      srcdoc="{{wrapSandbox .View.HTML .AllowedOrigins}}"
+    ></iframe>
+  {{else}}
+    {{range $idx, $b := .View.Blocks}}
+      {{template "render_block" (dict "Block" $b "Idx" $idx "Ctx" $)}}
+    {{end}}
+  {{end}}
+{{end}}
+
+{{define "render_block"}}
+  {{$b := .Block}}
+  {{$c := .Ctx}}
+  {{if eq $b.Type "Hero"}}
+    <section class="hero-block">
+      <h2>{{$b.Heading}}</h2>
+      {{if $b.Subtitle}}<p>{{$b.Subtitle}}</p>{{end}}
+    </section>
+  {{else if eq $b.Type "Markdown"}}
+    <article class="card"><pre class="pre-body">{{$b.Body}}</pre></article>
+  {{else if eq $b.Type "Card"}}
+    <article class="card">
+      {{if $b.Heading}}<h4>{{$b.Heading}}</h4>{{end}}
+      {{if $b.Body}}<pre class="pre-body">{{$b.Body}}</pre>{{end}}
+    </article>
+  {{else if eq $b.Type "Feed"}}
+    <section style="margin-bottom: 14px;">
+      {{if $b.Heading}}<h4 style="margin-bottom: 8px;">{{$b.Heading}}</h4>{{end}}
+      {{if not $b.Items}}
+        <div class="card muted">No documents visible at your current trust tier.</div>
+      {{else}}
+        {{range $b.Items}}
+          <article class="card">
+            <div class="between" style="margin-bottom: 6px;">
+              <span class="mono muted">{{.Path}}</span>
+              <span class="badge badge-muted">rev {{.Rev}}</span>
+            </div>
+            <pre class="pre-body">{{.Body}}</pre>
+          </article>
+        {{end}}
+      {{end}}
+    </section>
+  {{else if eq $b.Type "NodeLinks"}}
+    <section class="card">
+      <h4>Recommended Nodes</h4>
+      {{if not $b.Links}}
+        <p class="muted">No links shared at your current trust tier.</p>
+      {{else}}
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          {{range $b.Links}}
+            <div class="between">
+              <div>
+                <a class="btn btn-sm" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
+                <span class="badge {{if eq .Kind "agent"}}badge-blue{{else}}badge-green{{end}}" style="margin-left: 4px;">{{.Kind}}</span>
+                {{if .Note}}<span class="muted" style="margin-left: 8px;">{{.Note}}</span>{{end}}
+              </div>
+            </div>
+          {{end}}
+        </div>
+      {{end}}
+    </section>
+  {{else if eq $b.Type "Button"}}
+    <div style="margin-bottom: 12px;">
+      {{if $b.Target}}
+        <a class="btn btn-primary" href="/app/?visit={{urlquery $b.Target}}">{{if $b.Label}}{{$b.Label}}{{else}}Open{{$b.Target}}{{end}}</a>
+      {{else if $b.Action}}
+        <form hx-post="/app/interact" hx-target="#btn-out-{{.Idx}}" hx-swap="innerHTML" style="display: inline;">
+          <input type="hidden" name="endpoint" value="{{$c.Endpoint}}" />
+          <input type="hidden" name="identified" value="{{if $c.Identified}}1{{else}}0{{end}}" />
+          <input type="hidden" name="kind" value="action" />
+          <input type="hidden" name="action" value="{{$b.Action}}" />
+          <input type="hidden" name="input" value="{}" />
+          <button type="submit" class="btn btn-primary">{{if $b.Label}}{{$b.Label}}{{else}}{{$b.Action}}{{end}}</button>
+        </form>
+        <div id="btn-out-{{.Idx}}"></div>
+      {{end}}
+    </div>
+  {{else if eq $b.Type "Chat"}}
+    <section class="card">
+      <h4>{{if $b.Heading}}{{$b.Heading}}{{else}}Conversation{{end}}</h4>
+      <div id="chat-log-{{.Idx}}" style="display: grid; gap: 6px; margin-bottom: 10px;"></div>
+      <form
+        class="row"
+        hx-post="/app/interact"
+        hx-target="#chat-log-{{.Idx}}"
+        hx-swap="beforeend"
+        hx-on::after-request="this.reset()"
+        autocomplete="off"
+      >
+        <input type="hidden" name="endpoint" value="{{$c.Endpoint}}" />
+        <input type="hidden" name="identified" value="{{if $c.Identified}}1{{else}}0{{end}}" />
+        <input type="hidden" name="kind" value="message" />
+        <input
+          class="input"
+          style="flex: 1;"
+          name="text"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          placeholder="Send a message..."
+          required
+        />
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </section>
+  {{else if eq $b.Type "ActionForm"}}
+    <section class="card">
+      <h4>{{if $b.Heading}}{{$b.Heading}}{{else}}Action: {{$b.Action}}{{end}}</h4>
+      <form hx-post="/app/interact" hx-target="#action-out-{{.Idx}}" hx-swap="innerHTML" autocomplete="off">
+        <input type="hidden" name="endpoint" value="{{$c.Endpoint}}" />
+        <input type="hidden" name="identified" value="{{if $c.Identified}}1{{else}}0{{end}}" />
+        <input type="hidden" name="kind" value="action" />
+        <input type="hidden" name="action" value="{{$b.Action}}" />
+        <input type="hidden" name="stream" value="1" />
+        <textarea
+          class="textarea"
+          name="input"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+        >{"prompt": "Recommend a thoughtful sci-fi novel"}</textarea>
+        <div class="row" style="margin-top: 8px;">
+          <button type="submit" class="btn btn-primary">
+            {{if $b.Label}}{{$b.Label}}{{else}}Run {{$b.Action}}{{end}}
+          </button>
+        </div>
+      </form>
+      <div id="action-out-{{.Idx}}"></div>
+    </section>
+  {{else if eq $b.Type "Widget"}}
+    <section class="card">
+      {{if $b.Heading}}<h4 style="margin-bottom: 8px;">{{$b.Heading}}</h4>{{end}}
+      <iframe
+        title="widget-{{.Idx}}"
+        class="sandbox-frame"
+        style="height: {{if gt $b.Height 0}}{{$b.Height}}{{else}}280{{end}}px;"
+        sandbox="allow-scripts"
+        data-handle="{{$c.Handle}}"
+        data-endpoint="{{$c.Endpoint}}"
+        data-rootkey="{{$c.RootKey}}"
+        data-identified="{{if $c.Identified}}1{{else}}0{{end}}"
+        srcdoc="{{wrapSandbox $b.HTML $c.AllowedOrigins}}"
+      ></iframe>
+    </section>
+  {{end}}
+{{end}}

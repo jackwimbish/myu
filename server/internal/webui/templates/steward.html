@@ -1,0 +1,97 @@
+{{define "steward_drawer"}}
+<div class="steward-header">
+  <div>
+    <strong>Personal Steward</strong>
+    <div class="muted">Home-node hosted · deterministic guardrails</div>
+  </div>
+  <button type="button" class="btn btn-sm" onclick="myuToggleSteward()">Close</button>
+</div>
+
+<div class="steward-body">
+  <div class="row">
+    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
+      <input type="hidden" name="intent" value="summarize_knocks" />
+      <button type="submit" class="btn btn-sm">Summarize Knocks (Read-Only)</button>
+    </form>
+    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
+      <input type="hidden" name="intent" value="draft_private" />
+      <button type="submit" class="btn btn-sm">Save Scratchpad to /private/</button>
+    </form>
+    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
+      <input type="hidden" name="intent" value="propose_publish" />
+      <button type="submit" class="btn btn-sm">Propose Public Post</button>
+    </form>
+  </div>
+
+  <!-- Pending 1-Click Approval Cards (auto-refreshes via SSE myu:proposals) -->
+  <div
+    id="steward-proposals"
+    hx-get="/app/steward/proposals"
+    hx-trigger="myu:proposals from:body"
+    hx-swap="innerHTML"
+  >
+    {{template "steward_proposals" .PendingProposals}}
+  </div>
+
+  <div id="steward-log" style="display: grid; gap: 8px;">
+    <div class="muted" style="font-size: 12px;">
+      Ask your Steward to organize <code>/private/</code>, draft posts, or summarize knocks. Widening
+      visibility always requires your 1-click approval above.
+    </div>
+  </div>
+</div>
+
+<form
+  class="steward-footer"
+  hx-post="/app/steward/chat"
+  hx-target="#steward-log"
+  hx-swap="beforeend"
+  hx-on::after-request="this.reset()"
+  autocomplete="off"
+>
+  <textarea
+    class="textarea"
+    name="prompt"
+    style="min-height: 64px;"
+    autocomplete="off"
+    data-1p-ignore="true"
+    data-lpignore="true"
+    data-bwignore="true"
+    placeholder="Ask your Steward..."
+  ></textarea>
+  <button type="submit" class="btn btn-primary btn-sm">Send to Steward</button>
+</form>
+{{end}}
+
+{{define "steward_proposals"}}
+  {{if .}}
+    <div style="display: grid; gap: 10px;">
+      <div class="rail-group-title" style="padding: 0;">Pending 1-Click Approvals ({{len .}})</div>
+      {{range .}}
+        <div class="card" style="border-color: var(--amber); margin-bottom: 0;">
+          <div class="badge badge-amber" style="margin-bottom: 6px;">{{.Action}}</div>
+          <div style="font-weight: 600; font-size: 13px;">{{.Summary}}</div>
+          <div class="diff-box">{{.Diff}}</div>
+          <div class="row">
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              hx-post="/app/steward/proposals/decide"
+              hx-vals='{"id": "{{.ID}}", "decision": "approved"}'
+              hx-target="#steward-proposals"
+              hx-swap="innerHTML"
+            >Approve &amp; Apply</button>
+            <button
+              type="button"
+              class="btn btn-sm btn-danger"
+              hx-post="/app/steward/proposals/decide"
+              hx-vals='{"id": "{{.ID}}", "decision": "rejected"}'
+              hx-target="#steward-proposals"
+              hx-swap="innerHTML"
+            >Reject</button>
+          </div>
+        </div>
+      {{end}}
+    </div>
+  {{end}}
+{{end}}

@@ -61,7 +61,7 @@ func runServe(args []string) {
 
 	resolver := myucore.NewManifestResolver(myucore.SSRFConfig{AllowLoopback: *localHTTP}, myucore.DefaultManifestTTL)
 	srv := httpapi.NewServer(st, resolver)
-	srv.WebUI = webui.Handler()
+	srv.WebUI = webui.NewHandler(srv)
 
 	var adapter steward.ModelAdapter
 	if *llmBaseURL != "" && *llmModel != "" {

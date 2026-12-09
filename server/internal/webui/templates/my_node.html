@@ -1,0 +1,173 @@
+{{define "my_node_body"}}
+<div hx-get="/app/my-node" hx-trigger="myu:docs from:body" hx-target="#main-viewport" hx-swap="innerHTML">
+  <div class="between" style="margin-bottom: 14px;">
+    <h2 style="margin: 0;">My Node — Preview As &amp; Doc Editor</h2>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="/app/my-node?as={{urlquery .PreviewAs}}"
+      hx-target="#main-viewport"
+      hx-swap="innerHTML"
+    >Refresh</button>
+  </div>
+
+  {{if .Notice}}<div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>{{end}}
+  {{if .Error}}<div class="card" style="border-color: var(--red);"><strong>{{.Error}}</strong></div>{{end}}
+
+  <!-- Preview As Switcher -->
+  <div class="preview-bar">
+    <strong>Preview As:</strong>
+    <select
+      class="select"
+      style="width: auto; min-width: 180px;"
+      name="as"
+      hx-get="/app/my-node/preview"
+      hx-target="#preview-pane"
+      hx-swap="innerHTML"
+    >
+      <option value="public" {{if eq .PreviewAs "public"}}selected{{end}}>Public (Anonymous)</option>
+      <option value="known" {{if eq .PreviewAs "known"}}selected{{end}}>Known Tier</option>
+      <option value="friend" {{if eq .PreviewAs "friend"}}selected{{end}}>Friend Tier</option>
+      <option value="close" {{if eq .PreviewAs "close"}}selected{{end}}>Close Tier</option>
+      <option value="owner" {{if eq .PreviewAs "owner"}}selected{{end}}>Owner (Full Access)</option>
+      {{range .Peers}}
+        <option value="peer:{{.Handle}}" {{if eq $.PreviewAs (printf "peer:%s" .Handle)}}selected{{end}}>
+          Peer: {{.Handle}} ({{.Tier}})
+        </option>
+      {{end}}
+    </select>
+    <span class="muted">Uses the exact deterministic ACL filter real visitors hit.</span>
+  </div>
+
+  <div id="preview-pane" class="card" style="margin-bottom: 18px;">
+    {{template "preview_pane" .}}
+  </div>
+
+  <div class="grid-2">
+    <!-- Document Tree -->
+    <div class="card">
+      <h4>Documents ({{len .Docs}})</h4>
+      {{if not .Docs}}
+        <p class="muted">No documents yet.</p>
+      {{else}}
+        {{range .Docs}}
+          <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+            <div>
+              <button
+                type="button"
+                class="btn btn-sm"
+                hx-get="/app/my-node/editor?path={{urlquery .Path}}"
+                hx-target="#doc-editor-card"
+                hx-swap="outerHTML"
+              >{{.Path}}</button>
+              <span class="badge badge-muted" style="margin-left: 4px;">rev {{.Rev}}</span>
+              {{if .ACL}}<span class="badge badge-green" style="margin-left: 4px;">{{.ACL.MinTier}}</span>{{end}}
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-danger"
+              hx-post="/app/my-node/docs/delete"
+              hx-vals='{"path": "{{.Path}}"}'
+              hx-target="#main-viewport"
+              hx-swap="innerHTML"
+            >Delete</button>
+          </div>
+        {{end}}
+      {{end}}
+    </div>
+
+    <!-- Document Editor & Revisions -->
+    {{template "doc_editor_card" .}}
+  </div>
+</div>
+{{end}}
+
+{{define "preview_pane"}}
+  <div class="between" style="margin-bottom: 10px;">
+    <h4 style="margin: 0;">Live Preview ({{.PreviewAs}})</h4>
+    <span class="badge badge-amber">{{len .PreviewDocs}} visible doc{{if ne (len .PreviewDocs) 1}}s{{end}}</span>
+  </div>
+  {{if .PreviewView}}
+    {{template "render_view" .PreviewViewCtx}}
+  {{end}}
+{{end}}
+
+{{define "doc_editor_card"}}
+<div id="doc-editor-card" class="card">
+  <h4>Write / Edit Document</h4>
+  <form
+    hx-post="/app/my-node/docs/save"
+    hx-target="#main-viewport"
+    hx-swap="innerHTML"
+    style="display: grid; gap: 10px;"
+    autocomplete="off"
+  >
+    <label>
+      <div class="muted">Semantic Path</div>
+      <input
+        class="input mono"
+        name="path"
+        value="{{.EditPath}}"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        placeholder="/posts/hello.md"
+        required
+      />
+    </label>
+    <div class="row">
+      <label style="flex: 1;">
+        <div class="muted">Min Tier</div>
+        <select class="select" name="minTier">
+          <option value="public" {{if eq .EditTier "public"}}selected{{end}}>public</option>
+          <option value="known" {{if eq .EditTier "known"}}selected{{end}}>known</option>
+          <option value="friend" {{if eq .EditTier "friend"}}selected{{end}}>friend</option>
+          <option value="close" {{if eq .EditTier "close"}}selected{{end}}>close</option>
+          <option value="owner" {{if eq .EditTier "owner"}}selected{{end}}>owner (private)</option>
+        </select>
+      </label>
+      <label style="flex: 1;">
+        <div class="muted">Circles (comma-separated)</div>
+        <input
+          class="input"
+          name="circles"
+          value="{{.EditCircles}}"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          placeholder="family, book-club"
+        />
+      </label>
+    </div>
+    <label>
+      <div class="muted">Body (Markdown or JSON)</div>
+      <textarea
+        class="textarea"
+        name="body"
+        style="min-height: 140px;"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+      >{{.EditBody}}</textarea>
+    </label>
+    <div class="row">
+      <button type="submit" class="btn btn-primary">Save Revision</button>
+    </div>
+  </form>
+
+  {{if .Revisions}}
+    <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border);">
+      <h4 style="margin-bottom: 6px;">Revision History ({{len .Revisions}})</h4>
+      {{range .Revisions}}
+        <div class="between" style="padding: 4px 0; font-size: 12px;">
+          <span class="mono">rev {{.Rev}} · {{len .Body}} bytes</span>
+          <span class="muted">{{formatTime .UpdatedAt}}</span>
+        </div>
+      {{end}}
+    </div>
+  {{end}}
+</div>
+{{end}}

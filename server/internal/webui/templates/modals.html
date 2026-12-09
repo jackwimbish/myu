@@ -1,0 +1,104 @@
+{{define "modal_content"}}
+<div class="modal-backdrop" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="badge badge-green" style="margin-bottom: 10px;">
+      myu Trusted Browser Confirmation
+    </div>
+
+    {{if eq .Kind "identify"}}
+      <h3 style="margin: 0 0 8px;">Identify yourself to {{.Handle}}?</h3>
+      <p class="muted">
+        Your Home Node will sign this visit with its Ed25519 key so
+        <strong class="mono">{{.Handle}}</strong> can reveal content matching your trust tier.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Stay Anonymous</button>
+        <a class="btn btn-primary" href="/app/?visit={{urlquery .Handle}}&amp;identify=1">Identify as Me</a>
+      </div>
+
+    {{else if eq .Kind "grant"}}
+      <h3 style="margin: 0 0 8px;">Grant scoped read access?</h3>
+      <p class="muted">
+        <strong class="mono">{{.Handle}}</strong> is requesting revocable read access to a path on
+        your Home Node. Approving will also identify you to this node so it can fetch the permitted path:
+      </p>
+      <div class="diff-box">PEER:    {{.Handle}}
+ROOTKEY: {{.RootKey}}
+PATH:    {{.Path}}
+REASON:  {{if .Reason}}{{.Reason}}{{else}}(none provided){{end}}
+EXPIRES: {{if .Expires}}{{.Expires}}{{else}}until revoked{{end}}</div>
+      <form method="POST" action="/app/grants/create">
+        <input type="hidden" name="handle" value="{{.Handle}}" />
+        <input type="hidden" name="rootKey" value="{{.RootKey}}" />
+        <input type="hidden" name="path" value="{{.Path}}" />
+        <input type="hidden" name="expiresAt" value="{{.Expires}}" />
+        <div class="modal-actions">
+          <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Deny</button>
+          <button type="submit" class="btn btn-primary">Grant Read Access</button>
+        </div>
+      </form>
+
+    {{else if eq .Kind "knock"}}
+      <h3 style="margin: 0 0 8px;">Knock on {{.Handle}}</h3>
+      <p class="muted">
+        Send a signed intro note. If mutual friends vouch for you in their <code>links.json</code>,
+        your knock will carry their vouch badges automatically.
+      </p>
+      <form hx-post="/app/knock" hx-target="#modal-root" hx-swap="innerHTML" autocomplete="off">
+        <input type="hidden" name="handle" value="{{.Handle}}" />
+        <input type="hidden" name="endpoint" value="{{.Endpoint}}" />
+        <textarea
+          class="textarea"
+          name="note"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          placeholder="Hi! We met at the Austin meetup..."
+        ></textarea>
+        <div class="modal-actions">
+          <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Cancel</button>
+          <button type="submit" class="btn btn-primary">Send Signed Knock</button>
+        </div>
+      </form>
+
+    {{else if eq .Kind "claimInvite"}}
+      <h3 style="margin: 0 0 8px;">Claim one-time invite from {{.Handle}}?</h3>
+      <p class="muted">
+        Your Home Node will send a signed <code>claim_invite</code> request to
+        <strong class="mono">{{.Handle}}</strong> using this single-use token so they can add you to
+        their preset trust tier/circle:
+      </p>
+      <div class="diff-box">TARGET: {{.Handle}}
+TOKEN:  {{.TokenPreview}}</div>
+      <form method="POST" action="/app/invite/claim">
+        <input type="hidden" name="handle" value="{{.Handle}}" />
+        <input type="hidden" name="endpoint" value="{{.Endpoint}}" />
+        <input type="hidden" name="token" value="{{.Token}}" />
+        <div class="modal-actions">
+          <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Ignore Invite</button>
+          <button type="submit" class="btn btn-primary">Claim Invite &amp; Identify</button>
+        </div>
+      </form>
+
+    {{else if eq .Kind "externalOrigins"}}
+      <h3 style="margin: 0 0 8px;">Allow external origins for {{.Handle}}?</h3>
+      <p class="muted">
+        By default, sandboxed views block all third-party network loads (<code>connect-src 'none'</code>).
+        Opting in allows this node's sandboxed iframe to load styles/media/scripts for this session from:
+      </p>
+      <div class="diff-box">{{range .Origins}}{{.}}
+{{end}}</div>
+      <form method="POST" action="/app/origins/allow">
+        <input type="hidden" name="rootKey" value="{{.RootKey}}" />
+        <input type="hidden" name="origins" value="{{.OriginsCSV}}" />
+        <input type="hidden" name="returnTo" value="{{.ReturnTo}}" />
+        <div class="modal-actions">
+          <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Keep Strict CSP</button>
+          <button type="submit" class="btn btn-primary">Allow for This Session</button>
+        </div>
+      </form>
+    {{end}}
+  </div>
+</div>
+{{end}}

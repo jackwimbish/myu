@@ -1,6 +1,6 @@
 # myu Protocol Wire Specification (v0.1)
 
-This document defines the exact wire-level canonical formats verified by the cross-language golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, TypeScript web client, headless CLI/MCP clients, external nodes) MUST pass these vectors identically.
+This document defines the exact wire-level canonical formats verified by the language-agnostic golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, third-party web clients, headless CLI/MCP clients, external nodes) MUST pass these vectors identically.
 
 ## 1. Handles, Manifest Resolution & Web-Native Links
 

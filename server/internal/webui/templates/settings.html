@@ -1,0 +1,188 @@
+{{define "settings_body"}}
+<div>
+  <div class="between" style="margin-bottom: 14px;">
+    <h2 style="margin: 0;">Passkeys, Sessions &amp; Scoped Keys</h2>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="/app/settings"
+      hx-target="#main-viewport"
+      hx-swap="innerHTML"
+    >Refresh</button>
+  </div>
+
+  <div class="card">
+    <div class="between" style="margin-bottom: 6px;">
+      <h4 style="margin: 0;">Home-Node Signing Custody</h4>
+      <span class="badge badge-green">Signed in to {{.HomeHandle}}</span>
+    </div>
+    <p class="muted" style="margin: 0;">
+      Identified visits and private media loads are signed server-side by
+      <code class="mono">{{.HomeHandle}}</code> (key <code>node-1</code>) using your revocable
+      <code>HttpOnly</code> browser session. Anonymous visits also proxy through your Home Node with
+      identity headers stripped.
+    </p>
+    {{if .Notice}}<p style="color: var(--accent); margin: 8px 0 0;">{{.Notice}}</p>{{end}}
+    {{if .Error}}<p style="color: var(--red); margin: 8px 0 0;">{{.Error}}</p>{{end}}
+  </div>
+
+  <!-- Passkeys (WebAuthn) -->
+  <div class="card">
+    <h4>Passkeys ({{len .Passkeys}})</h4>
+    <p class="muted" style="margin-top: 0;">
+      Enroll a Touch ID, Face ID, YubiKey, or 1Password Passkey for phishing-resistant sign-in
+      without pasting your static owner token.
+    </p>
+    {{if not .Passkeys}}
+      <p class="muted">No passkeys enrolled yet.</p>
+    {{else}}
+      {{range .Passkeys}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <strong>{{.Label}}</strong>
+            <span class="badge badge-blue" style="margin-left: 6px;">{{algLabel .Alg}}</span>
+            <div class="muted mono">
+              {{.ID}} · added {{formatDate .CreatedAt}}{{if .LastUsedAt}} · last used {{.LastUsedAt}}{{end}}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-danger"
+            hx-post="/app/settings/passkeys/revoke"
+            hx-vals='{"id": "{{.ID}}"}'
+            hx-target="#main-viewport"
+            hx-swap="innerHTML"
+          >Revoke</button>
+        </div>
+      {{end}}
+    {{end}}
+    <div class="row" style="margin-top: 12px;">
+      <input
+        id="passkey-label-input"
+        class="input"
+        style="max-width: 260px;"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        placeholder="Label (optional, e.g. MacBook Touch ID)"
+      />
+      <button type="button" class="btn btn-primary btn-sm" onclick="myuPasskeyRegister(this)">
+        Add Passkey
+      </button>
+    </div>
+    <p id="passkey-status" style="color: var(--red); margin: 8px 0 0; font-size: 13px;"></p>
+  </div>
+
+  <!-- Active Browser Sessions -->
+  <div class="card">
+    <h4>Active Browser Sessions ({{len .Sessions}})</h4>
+    {{if not .Sessions}}
+      <p class="muted">No active browser sessions.</p>
+    {{else}}
+      {{range .Sessions}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <strong>{{.Label}}</strong>
+            {{if eq .ID $.CurrentSessionID}}<span class="badge badge-green" style="margin-left: 6px;">This browser</span>{{end}}
+            <div class="muted mono">{{.ID}} · last seen {{formatTime .LastSeenAt}}</div>
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-danger"
+            hx-post="/app/settings/sessions/revoke"
+            hx-vals='{"id": "{{.ID}}"}'
+            hx-target="#main-viewport"
+            hx-swap="innerHTML"
+          >Revoke</button>
+        </div>
+      {{end}}
+    {{end}}
+  </div>
+
+  <!-- Enrolled & Scoped CLI/Agent Keys -->
+  <div class="grid-2">
+    <div class="card">
+      <h4>Enrolled Device &amp; Agent Keys ({{len .DeviceKeys}})</h4>
+      {{range .DeviceKeys}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <strong class="mono">{{.KeyID}}</strong>
+            <div class="row" style="margin-top: 4px;">
+              {{if .Scopes}}
+                {{range .Scopes}}
+                  <span class="badge {{if eq . "owner:admin"}}badge-amber{{else}}badge-blue{{end}}">{{.}}</span>
+                {{end}}
+              {{else}}
+                <span class="badge badge-amber">owner:admin</span>
+              {{end}}
+            </div>
+          </div>
+          {{if ne .KeyID "node-1"}}
+            <button
+              type="button"
+              class="btn btn-sm btn-danger"
+              hx-post="/app/settings/devices/revoke"
+              hx-vals='{"keyId": "{{.KeyID}}"}'
+              hx-target="#main-viewport"
+              hx-swap="innerHTML"
+            >Revoke</button>
+          {{end}}
+        </div>
+      {{end}}
+    </div>
+
+    <div class="card">
+      <h4>Enroll Scoped Headless Agent Key</h4>
+      <p class="muted" style="margin-top: 0;">
+        Generate a keypair with <code>myu-cli keygen</code> and paste the public key here with
+        least-privilege scopes.
+      </p>
+      <form
+        hx-post="/app/settings/devices/enroll"
+        hx-target="#main-viewport"
+        hx-swap="innerHTML"
+        style="display: grid; gap: 10px;"
+        autocomplete="off"
+      >
+        <label>
+          <div class="muted">Key ID</div>
+          <input
+            class="input mono"
+            name="keyId"
+            value="agent-cli-1"
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            required
+          />
+        </label>
+        <label>
+          <div class="muted">Ed25519 Public Key</div>
+          <input
+            class="input mono"
+            name="publicKey"
+            placeholder="ed25519:..."
+            autocomplete="off"
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            required
+          />
+        </label>
+        <div>
+          <div class="muted" style="margin-bottom: 4px;">Scopes</div>
+          <div class="row">
+            <label style="font-size: 12px;"><input type="checkbox" name="scopes" value="peer:visit" checked /> peer:visit</label>
+            <label style="font-size: 12px;"><input type="checkbox" name="scopes" value="steward:draft" checked /> steward:draft</label>
+            <label style="font-size: 12px;"><input type="checkbox" name="scopes" value="owner:read" /> owner:read</label>
+            <label style="font-size: 12px;"><input type="checkbox" name="scopes" value="owner:admin" /> owner:admin</label>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Enroll Scoped Key</button>
+      </form>
+    </div>
+  </div>
+</div>
+{{end}}

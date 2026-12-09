@@ -1,0 +1,93 @@
+{{define "login"}}<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="myu" />
+  <link rel="manifest" href="/app/static/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/app/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/app/static/icon-192.png" />
+  <link rel="stylesheet" href="/app/static/style.css" />
+  <title>Sign In — {{.Handle}} — myu</title>
+</head>
+<body>
+  <div class="login-shell">
+    <div class="card login-card">
+      <div class="brand" style="padding: 0; margin-bottom: 14px;">
+        <div class="brand-icon">M</div>
+        <div>
+          <h1>myu</h1>
+          <span>{{.Handle}}</span>
+        </div>
+      </div>
+
+      {{if .Invite}}
+        <div class="card" style="border-color: var(--accent); margin-bottom: 14px;">
+          <strong>Pending invite from {{.Visit}}</strong>
+          <p class="muted" style="margin: 4px 0 0;">Sign in to your Home Node to claim this one-time invite and connect.</p>
+        </div>
+      {{end}}
+
+      <h4>Home-Node Session Login</h4>
+      <p class="muted">
+        Signing in sets a revocable <code>HttpOnly</code> session cookie on
+        <strong class="mono">{{.Handle}}</strong>. Your Home Node signs outbound identified visits
+        server-side—zero private keys stored in browser storage.
+      </p>
+
+      {{if gt .PasskeyCount 0}}
+        <div style="margin-top: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border);">
+          <button
+            type="button"
+            class="btn btn-primary"
+            style="width: 100%;"
+            onclick="myuPasskeyLogin(this, '{{.RedirectURL}}')"
+          >
+            Sign In with Passkey
+          </button>
+        </div>
+      {{end}}
+
+      <form method="POST" action="/app/login" style="display: grid; gap: 10px; margin-top: 12px;">
+        <input type="hidden" name="next" value="{{.RedirectURL}}" />
+        <input
+          type="text"
+          name="username"
+          autocomplete="username"
+          value="{{.Handle}}"
+          readonly
+          tabindex="-1"
+          aria-hidden="true"
+          style="position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none;"
+        />
+        <label>
+          <div class="muted" style="margin-bottom: 4px;">
+            {{if gt .PasskeyCount 0}}Owner Token (Bootstrap / Recovery){{else}}Owner Token{{end}}
+          </div>
+          <input
+            class="input mono"
+            name="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="Paste ownerToken from myud config.json"
+            required
+          />
+        </label>
+        <button type="submit" class="btn {{if eq .PasskeyCount 0}}btn-primary{{end}}">
+          {{if gt .PasskeyCount 0}}Sign In with Owner Token{{else}}Sign In{{end}}
+        </button>
+      </form>
+
+      <p id="login-error" style="color: var(--red); margin: 10px 0 0; font-size: 13px;">{{.Error}}</p>
+      <div class="muted" style="margin-top: 12px;">
+        Looking for the public page? <a href="/">View public preview of {{.Handle}}</a>
+      </div>
+    </div>
+  </div>
+  <script src="/app/static/app.js"></script>
+</body>
+</html>
+{{end}}

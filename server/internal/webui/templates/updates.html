@@ -1,0 +1,32 @@
+{{define "updates_body"}}
+<div hx-get="/app/updates" hx-trigger="myu:updates from:body" hx-target="#main-viewport" hx-swap="innerHTML">
+  <div class="between" style="margin-bottom: 14px;">
+    <h2 style="margin: 0;">Updates &amp; Pings</h2>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="/app/updates"
+      hx-target="#main-viewport"
+      hx-swap="innerHTML"
+    >Refresh</button>
+  </div>
+
+  {{if not .Updates}}
+    <div class="card"><p class="muted" style="margin: 0;">No updates or pings received yet.</p></div>
+  {{else}}
+    {{range .Updates}}
+      <div class="card">
+        <div class="between">
+          <div>
+            <strong class="mono">{{.PeerHandle}}</strong>
+            <span class="badge badge-blue" style="margin-left: 6px;">{{.Reason}}</span>
+          </div>
+          <span class="muted">{{formatTime .CreatedAt}}</span>
+        </div>
+        <p style="margin: 6px 0 0;">{{.Summary}}</p>
+        {{if .DocPath}}<div class="muted mono" style="margin-top: 4px;">{{.DocPath}}</div>{{end}}
+      </div>
+    {{end}}
+  {{end}}
+</div>
+{{end}}

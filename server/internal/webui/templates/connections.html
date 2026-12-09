@@ -1,0 +1,132 @@
+{{define "connections_body"}}
+<div hx-get="/app/connections" hx-trigger="myu:connections from:body" hx-target="#main-viewport" hx-swap="innerHTML">
+  <div class="between" style="margin-bottom: 14px;">
+    <h2 style="margin: 0;">Connections &amp; Trust</h2>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="/app/connections"
+      hx-target="#main-viewport"
+      hx-swap="innerHTML"
+    >Refresh</button>
+  </div>
+
+  {{if .Notice}}<div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>{{end}}
+  {{if .Error}}<div class="card" style="border-color: var(--red);"><strong>{{.Error}}</strong></div>{{end}}
+
+  <!-- Incoming Knocks -->
+  <div class="card">
+    <h4>Incoming Knocks ({{len .Knocks}})</h4>
+    {{if not .Knocks}}
+      <p class="muted">No knocks yet.</p>
+    {{else}}
+      {{range .Knocks}}
+        <div style="padding: 10px 0; border-bottom: 1px solid var(--border);">
+          <div class="between">
+            <div>
+              <strong class="mono">{{.Handle}}</strong>
+              <span class="badge {{if eq .Status "approved"}}badge-green{{else if eq .Status "pending"}}badge-amber{{else}}badge-muted{{end}}" style="margin-left: 6px;">
+                {{.Status}}
+              </span>
+              {{if .VouchedBy}}
+                <span class="badge badge-blue" style="margin-left: 6px;">
+                  Vouched by {{joinStrings .VouchedBy ", "}}
+                </span>
+              {{end}}
+            </div>
+            {{if eq .Status "pending"}}
+              <div class="row">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-primary"
+                  hx-post="/app/connections/knocks/resolve"
+                  hx-vals='{"id": "{{.ID}}", "decision": "approved", "tier": "friend"}'
+                  hx-target="#main-viewport"
+                  hx-swap="innerHTML"
+                >Approve (Friend)</button>
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  hx-post="/app/connections/knocks/resolve"
+                  hx-vals='{"id": "{{.ID}}", "decision": "approved", "tier": "known"}'
+                  hx-target="#main-viewport"
+                  hx-swap="innerHTML"
+                >Approve (Known)</button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-danger"
+                  hx-post="/app/connections/knocks/resolve"
+                  hx-vals='{"id": "{{.ID}}", "decision": "ignored"}'
+                  hx-target="#main-viewport"
+                  hx-swap="innerHTML"
+                >Ignore</button>
+              </div>
+            {{end}}
+          </div>
+          <p class="muted" style="margin: 6px 0 0;">{{.Note}}</p>
+        </div>
+      {{end}}
+    {{end}}
+  </div>
+
+  <!-- Mint One-Time HTTPS Invite Link -->
+  <div class="card">
+    <h4>Mint One-Time Invite Link</h4>
+    <form class="row" hx-post="/app/connections/invites/create" hx-target="#invite-output" hx-swap="innerHTML">
+      <select class="select" name="tier" style="width: 140px;">
+        <option value="known">known</option>
+        <option value="friend" selected>friend</option>
+        <option value="close">close</option>
+      </select>
+      <button type="submit" class="btn btn-primary btn-sm">Generate Single-Use HTTPS Invite</button>
+    </form>
+    <div id="invite-output"></div>
+  </div>
+
+  <!-- Active AI Service Read Grants -->
+  <div class="card">
+    <h4>Active Scoped Read Grants ({{len .Grants}})</h4>
+    {{if not .Grants}}
+      <p class="muted">No active scoped read grants.</p>
+    {{else}}
+      {{range .Grants}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <strong class="mono">{{if .Handle}}{{.Handle}}{{else}}{{.RootKey}}{{end}}</strong>
+            <span class="badge badge-amber" style="margin-left: 6px;">{{.Path}}</span>
+            {{if .ExpiresAt}}<span class="muted" style="margin-left: 6px;">expires {{.ExpiresAt}}</span>{{end}}
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-danger"
+            hx-post="/app/connections/grants/revoke"
+            hx-vals='{"id": "{{.ID}}"}'
+            hx-target="#main-viewport"
+            hx-swap="innerHTML"
+          >Revoke Immediately</button>
+        </div>
+      {{end}}
+    {{end}}
+  </div>
+
+  <!-- Connected Peers -->
+  <div class="card">
+    <h4>Connected Peers ({{len .Peers}})</h4>
+    {{if not .Peers}}
+      <p class="muted">No connected peers yet.</p>
+    {{else}}
+      {{range .Peers}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <a class="btn btn-sm" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
+            <span class="badge badge-green" style="margin-left: 6px;">{{.Tier}}</span>
+            {{range .Circles}}
+              <span class="badge badge-blue" style="margin-left: 4px;">{{.}}</span>
+            {{end}}
+          </div>
+        </div>
+      {{end}}
+    {{end}}
+  </div>
+</div>
+{{end}}
