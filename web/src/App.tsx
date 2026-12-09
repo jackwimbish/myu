@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   getAuthSession,
   interactNode,
   logoutSession,
   ownerRequest,
+  subscribeOwnerEvents,
   visitNode,
+  type OwnerLiveEvent,
 } from "./bridge/client";
 import { ApprovalModal, type PendingModal } from "./components/ApprovalModal";
 import { OwnerPanels } from "./components/OwnerPanels";
@@ -45,6 +47,23 @@ export const App: React.FC = () => {
   const [visitError, setVisitError] = useState("");
   const [allowedOriginsByNode, setAllowedOriginsByNode] = useState<Record<string, string[]>>({});
   const [pendingModal, setPendingModal] = useState<PendingModal | null>(null);
+  const [pendingInvite, setPendingInvite] = useState<{ handle: string; token: string } | null>(null);
+  const [inviteStatus, setInviteStatus] = useState("");
+
+  // Live SSE event stream state (GET /owner/events)
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [liveToast, setLiveToast] = useState<OwnerLiveEvent | null>(null);
+  const [unreadKnocks, setUnreadKnocks] = useState(0);
+  const [unreadUpdates, setUnreadUpdates] = useState(0);
+  const [unreadProposals, setUnreadProposals] = useState(0);
+  const [docsTick, setDocsTick] = useState(0);
+  const [connectionsTick, setConnectionsTick] = useState(0);
+  const [updatesTick, setUpdatesTick] = useState(0);
+  const [proposalsTick, setProposalsTick] = useState(0);
+  const tabRef = useRef<ActiveTab>(tab);
+  const stewardOpenRef = useRef<boolean>(stewardOpen);
+  tabRef.current = tab;
+  stewardOpenRef.current = stewardOpen;
 
   const refreshRelationships = async (isAuthed?: boolean, homeHandle?: string) => {
     const authed = isAuthed ?? auth.authenticated;
@@ -98,23 +117,131 @@ export const App: React.FC = () => {
     );
   };
 
+  const normalizeInputHandle = (raw: string): string => {
+    const cleaned = raw.trim();
+    if (!cleaned) return "";
+    if (/^https?:\/\//i.test(cleaned)) {
+      try {
+        const u = new URL(cleaned);
+        return u.host.toLowerCase();
+      } catch {
+        // fall through
+      }
+    }
+    return cleaned.replace(/^myu:\/\//i, "").replace(/\/+$/, "");
+  };
+
+  const syncUrlVisit = (handle: string, keepInvite?: string) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (handle) {
+      url.searchParams.set("visit", handle);
+    } else {
+      url.searchParams.delete("visit");
+    }
+    if (keepInvite) {
+      url.searchParams.set("invite", keepInvite);
+    } else {
+      url.searchParams.delete("invite");
+    }
+    window.history.replaceState(null, "", url.pathname + url.search);
+  };
+
   useEffect(() => {
+    const params =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    const deepVisit = normalizeInputHandle(params.get("visit") ?? "");
+    const deepInvite = (params.get("invite") ?? "").trim();
+
     void getAuthSession()
       .then(async (info) => {
         setAuth(info);
         if (info.handle) {
-          setAddress(info.handle);
+          setAddress(deepVisit || info.handle);
           setPinnedNodes([{ label: "My Home Node", handle: info.handle }]);
         }
         if (info.authenticated) {
           await refreshRelationships(true, info.handle);
         }
+        const initialTarget = deepVisit || (deepInvite ? info.handle : "");
+        if (initialTarget) {
+          setLoading(true);
+          try {
+            const autoId = info.authenticated && info.handle.toLowerCase() === initialTarget.toLowerCase();
+            const res = await visitNode(initialTarget, undefined, autoId, info.authenticated);
+            setManifest(res.manifest);
+            setView(res.view);
+            setIdentified(res.identified);
+            if (deepInvite) {
+              if (info.authenticated) {
+                setPendingModal({
+                  kind: "claimInvite",
+                  handle: res.manifest.handle,
+                  endpoint: res.manifest.endpoint,
+                  token: deepInvite,
+                });
+              } else {
+                setPendingInvite({ handle: res.manifest.handle, token: deepInvite });
+              }
+            }
+          } catch (e) {
+            setVisitError(String(e));
+          } finally {
+            setLoading(false);
+          }
+        }
       })
       .catch((e) => setVisitError(String(e)));
   }, []);
 
-  const navigateTo = async (target: string, forceIdentify?: boolean) => {
+  useEffect(() => {
+    if (!auth.authenticated) {
+      setLiveConnected(false);
+      return;
+    }
+    let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = subscribeOwnerEvents(
+      (ev) => {
+        if (ev.type === "knock" || ev.type === "peer_changed") {
+          setConnectionsTick((n) => n + 1);
+          void refreshRelationships(true, auth.handle);
+          if (ev.type === "knock" && tabRef.current !== "connections") {
+            setUnreadKnocks((n) => n + 1);
+          }
+        }
+        if (ev.type === "ping" || ev.type === "message" || ev.type === "knock") {
+          setUpdatesTick((n) => n + 1);
+          if ((ev.type === "ping" || ev.type === "message") && tabRef.current !== "updates") {
+            setUnreadUpdates((n) => n + 1);
+          }
+        }
+        if (ev.type === "proposal") {
+          setProposalsTick((n) => n + 1);
+          if (!stewardOpenRef.current) {
+            setUnreadProposals((n) => n + 1);
+          }
+        }
+        if (ev.type === "doc_changed") {
+          setDocsTick((n) => n + 1);
+        }
+        if (ev.type === "knock" || ev.type === "message" || ev.type === "ping" || ev.type === "proposal") {
+          setLiveToast(ev);
+          if (toastTimer) clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => setLiveToast(null), 6000);
+        }
+      },
+      (connected) => setLiveConnected(connected)
+    );
+    return () => {
+      if (toastTimer) clearTimeout(toastTimer);
+      unsubscribe();
+    };
+  }, [auth.authenticated, auth.handle]);
+
+  const navigateTo = async (target: string, forceIdentify?: boolean, authedOverride?: boolean) => {
+    const isAuthed = authedOverride ?? auth.authenticated;
     setVisitError("");
+    setInviteStatus("");
     setTab("browse");
     const cleaned = target.trim();
     if (!cleaned) return;
@@ -124,7 +251,7 @@ export const App: React.FC = () => {
       setLoading(true);
       try {
         const sub = cleaned.replace(/^\/view\/?/, "");
-        const res = await visitNode(manifest.handle, sub, forceIdentify ?? identified);
+        const res = await visitNode(manifest.handle, sub, forceIdentify ?? identified, isAuthed);
         setManifest(res.manifest);
         setView(res.view);
         setIdentified(res.identified);
@@ -136,12 +263,13 @@ export const App: React.FC = () => {
       return;
     }
 
-    const handle = cleaned.replace(/^myu:\/\//i, "");
+    const handle = normalizeInputHandle(cleaned);
     setAddress(handle);
+    syncUrlVisit(handle);
     setLoading(true);
     try {
       const shouldIdentify = forceIdentify ?? shouldAutoIdentify(handle);
-      const res = await visitNode(handle, undefined, shouldIdentify);
+      const res = await visitNode(handle, undefined, shouldIdentify, isAuthed);
       setManifest(res.manifest);
       setView(res.view);
       setIdentified(res.identified);
@@ -194,15 +322,23 @@ export const App: React.FC = () => {
           </button>
           <button
             className={`rail-btn ${tab === "connections" ? "active" : ""}`}
-            onClick={() => setTab("connections")}
+            onClick={() => {
+              setTab("connections");
+              setUnreadKnocks(0);
+            }}
           >
             <span>Connections &amp; Trust</span>
+            {unreadKnocks > 0 && <span className="badge badge-green">{unreadKnocks}</span>}
           </button>
           <button
             className={`rail-btn ${tab === "updates" ? "active" : ""}`}
-            onClick={() => setTab("updates")}
+            onClick={() => {
+              setTab("updates");
+              setUnreadUpdates(0);
+            }}
           >
             <span>Updates</span>
+            {unreadUpdates > 0 && <span className="badge badge-blue">{unreadUpdates}</span>}
           </button>
           <button
             className={`rail-btn ${tab === "settings" ? "active" : ""}`}
@@ -230,12 +366,26 @@ export const App: React.FC = () => {
         )}
 
         <div style={{ marginTop: "auto", display: "grid", gap: 8 }}>
+          {auth.authenticated && (
+            <div className="between" style={{ fontSize: 12, padding: "0 4px" }}>
+              <span className="muted">Event Stream</span>
+              <span className={`badge ${liveConnected ? "badge-green" : "badge-muted"}`}>
+                {liveConnected ? "Live" : "Reconnecting"}
+              </span>
+            </div>
+          )}
           <button
             className="btn"
             style={{ width: "100%" }}
-            onClick={() => setStewardOpen((o) => !o)}
+            onClick={() => {
+              setStewardOpen((o) => {
+                if (!o) setUnreadProposals(0);
+                return !o;
+              });
+            }}
           >
             {stewardOpen ? "Hide Steward Drawer" : "Open Steward Drawer"}
+            {!stewardOpen && unreadProposals > 0 ? ` (${unreadProposals})` : ""}
           </button>
           {auth.authenticated && (
             <button
@@ -265,7 +415,7 @@ export const App: React.FC = () => {
             void navigateTo(address);
           }}
         >
-          <span className="muted mono">myu://</span>
+          <span className="muted mono">node</span>
           <input
             className="address-input"
             type="search"
@@ -276,7 +426,7 @@ export const App: React.FC = () => {
             data-bwignore="true"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="alice.dev, bob@myu.social, or any myu handle"
+            placeholder="alice.dev, bob@myu.social, or an HTTPS node URL"
           />
           <button type="submit" className="btn btn-primary" disabled={loading}>
             {loading ? "Loading..." : "Visit"}
@@ -330,8 +480,66 @@ export const App: React.FC = () => {
         )}
 
         <main className="viewport">
+          {liveToast && (
+            <div
+              className="card between"
+              style={{ borderColor: "var(--accent)", cursor: "pointer" }}
+              onClick={() => {
+                const kind = liveToast.type;
+                setLiveToast(null);
+                if (kind === "knock") {
+                  setTab("connections");
+                  setUnreadKnocks(0);
+                } else if (kind === "proposal") {
+                  setStewardOpen(true);
+                  setUnreadProposals(0);
+                } else {
+                  setTab("updates");
+                  setUnreadUpdates(0);
+                }
+              }}
+            >
+              <div>
+                <span className="badge badge-green" style={{ marginRight: 8 }}>
+                  Live · {liveToast.type}
+                </span>
+                <strong>{liveToast.summary}</strong>
+              </div>
+              <button
+                className="btn btn-sm"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLiveToast(null);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {tab === "browse" ? (
             <>
+              {pendingInvite && !auth.authenticated && (
+                <div className="card" style={{ borderColor: "var(--accent)" }}>
+                  <strong>Pending invite from {pendingInvite.handle}</strong>
+                  <p className="muted" style={{ marginTop: 4 }}>
+                    Sign in to your Home Node to claim this one-time invite and connect.
+                  </p>
+                  <button
+                    className="btn btn-sm btn-primary"
+                    style={{ marginTop: 8 }}
+                    onClick={() => setTab("settings")}
+                  >
+                    Sign In to Claim Invite
+                  </button>
+                </div>
+              )}
+
+              {inviteStatus && (
+                <div className="card" style={{ borderColor: "var(--accent)" }}>
+                  <strong>{inviteStatus}</strong>
+                </div>
+              )}
+
               {visitError && (
                 <div className="card" style={{ borderColor: "var(--red)" }}>
                   <strong>Unable to load node</strong>
@@ -372,7 +580,7 @@ export const App: React.FC = () => {
                   allowedExternalOrigins={currentAllowedOrigins}
                   onNavigate={(target) => void navigateTo(target)}
                   onInteract={(payload, streamSse) =>
-                    interactNode(manifest.endpoint, payload, identified, Boolean(streamSse))
+                    interactNode(manifest.endpoint, payload, identified, Boolean(streamSse), auth.authenticated)
                   }
                   onRequestIdentify={() => {
                     if (!auth.authenticated) {
@@ -402,10 +610,24 @@ export const App: React.FC = () => {
             <OwnerPanels
               tab={tab}
               auth={auth}
+              docsTick={docsTick}
+              connectionsTick={connectionsTick}
+              updatesTick={updatesTick}
               onAuthChanged={(next) => {
                 setAuth(next);
                 if (next.authenticated) {
                   void refreshRelationships(true, next.handle);
+                  if (pendingInvite && manifest && manifest.handle.toLowerCase() === pendingInvite.handle.toLowerCase()) {
+                    const inv = pendingInvite;
+                    setPendingInvite(null);
+                    setTab("browse");
+                    setPendingModal({
+                      kind: "claimInvite",
+                      handle: manifest.handle,
+                      endpoint: manifest.endpoint,
+                      token: inv.token,
+                    });
+                  }
                 }
               }}
               onNavigateNode={(h) => void navigateTo(h)}
@@ -419,6 +641,7 @@ export const App: React.FC = () => {
       <StewardDrawer
         open={stewardOpen}
         ownerConfigured={auth.authenticated}
+        proposalsTick={proposalsTick}
         onClose={() => setStewardOpen(false)}
       />
 
@@ -454,6 +677,24 @@ export const App: React.FC = () => {
           setPendingModal(null);
           try {
             await interactNode(endpoint, { type: "knock", note }, true, false);
+          } catch (e) {
+            setVisitError(String(e));
+          }
+        }}
+        onConfirmClaimInvite={async (token) => {
+          if (pendingModal?.kind !== "claimInvite") return;
+          const { handle, endpoint } = pendingModal;
+          setPendingModal(null);
+          try {
+            const res = await interactNode(endpoint, { type: "claim_invite", token }, true, false, true);
+            syncUrlVisit(handle);
+            if (res.status >= 300) {
+              setVisitError(`Failed to claim invite (${res.status}): ${res.body}`);
+              return;
+            }
+            setInviteStatus(`Invite from ${handle} claimed — reloading identified view.`);
+            await refreshRelationships();
+            await navigateTo(handle, true, true);
           } catch (e) {
             setVisitError(String(e));
           }

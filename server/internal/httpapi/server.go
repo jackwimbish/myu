@@ -29,13 +29,16 @@ type ActionHandler func(w http.ResponseWriter, r *http.Request, visitor myucore.
 
 // Server serves both the 5-endpoint Peer Node Protocol, Public HTML fallback, embedded Web Client (/app), and Home-Node Owner API.
 type Server struct {
-	Store    *store.Store
-	Resolver *myucore.ManifestResolver
-	Nonces   *myucore.NonceCache
-	Steward  StewardAPI
-	WebUI    http.Handler
-	Actions  map[string]ActionHandler
-	mux      *http.ServeMux
+	Store        *store.Store
+	Resolver     *myucore.ManifestResolver
+	Nonces       *myucore.NonceCache
+	Events       *EventBroker
+	Steward      StewardAPI
+	WebUI        http.Handler
+	Actions      map[string]ActionHandler
+	loginLimiter *loginRateLimiter
+	challenges   *webauthnChallengeStore
+	mux          *http.ServeMux
 }
 
 // NewServer builds a configured HTTP server for a myu Home Node.
@@ -45,11 +48,14 @@ func NewServer(st *store.Store, resolver *myucore.ManifestResolver) *Server {
 		resolver = myucore.NewManifestResolver(myucore.SSRFConfig{AllowLoopback: cfg.AllowLocalHTTP}, myucore.DefaultManifestTTL)
 	}
 	s := &Server{
-		Store:    st,
-		Resolver: resolver,
-		Nonces:   myucore.NewNonceCache(),
-		Actions:  map[string]ActionHandler{},
-		mux:      http.NewServeMux(),
+		Store:        st,
+		Resolver:     resolver,
+		Nonces:       myucore.NewNonceCache(),
+		Events:       NewEventBroker(),
+		Actions:      map[string]ActionHandler{},
+		loginLimiter: newLoginRateLimiter(10, 5*time.Minute),
+		challenges:   newWebAuthnChallengeStore(),
+		mux:          http.NewServeMux(),
 	}
 	s.registerRoutes()
 	return s
@@ -60,12 +66,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerRoutes() {
-	// Lightweight Public HTML fallback.
+	// Lightweight Public HTML fallback & zero-JS "Open in my Home Node" redirect handoff.
 	s.mux.HandleFunc("GET /{$}", s.handlePublicHTML)
+	s.mux.HandleFunc("GET /open", s.handleOpenInHomeNode)
 
 	// Embedded Home-Node Web Client (/app and /app/*).
 	s.mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/app/", http.StatusFound)
+		target := "/app/"
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusFound)
 	})
 	s.mux.HandleFunc("/app/", func(w http.ResponseWriter, r *http.Request) {
 		if s.WebUI == nil {
@@ -95,12 +106,19 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /myu/interact", withPeerCORS(s.handleInteract))
 	s.mux.HandleFunc("OPTIONS /myu/interact", withPeerCORS(func(http.ResponseWriter, *http.Request) {}))
 
-	// Browser Session Auth (HttpOnly; SameSite=Strict cookies on the Home Node).
+	// Browser Session Auth (HttpOnly; SameSite=Strict cookies on the Home Node) + Passkeys (WebAuthn).
 	s.mux.HandleFunc("GET /owner/auth/session", s.handleAuthSessionInfo)
 	s.mux.HandleFunc("POST /owner/auth/login", s.handleAuthLogin)
 	s.mux.HandleFunc("POST /owner/auth/logout", s.handleAuthLogout)
+	s.mux.HandleFunc("POST /owner/auth/passkeys/login/begin", s.handlePasskeyLoginBegin)
+	s.mux.HandleFunc("POST /owner/auth/passkeys/login/finish", s.handlePasskeyLoginFinish)
+	s.mux.HandleFunc("POST /owner/auth/passkeys/register/begin", s.requireOwnerScope(s.handlePasskeyRegisterBegin, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/auth/passkeys/register/finish", s.requireOwnerScope(s.handlePasskeyRegisterFinish, myucore.ScopeOwnerAdmin))
 
 	// Separated Home-Node Owner API (/owner/...), enforced by browser session, owner token, or scoped device key.
+	s.mux.HandleFunc("GET /owner/events", s.requireOwnerScope(s.handleOwnerEvents, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("GET /owner/passkeys", s.requireOwnerScope(s.handleOwnerListPasskeys, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("DELETE /owner/passkeys/{id}", s.requireOwnerScope(s.handleOwnerDeletePasskey, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("GET /owner/sessions", s.requireOwnerScope(s.handleOwnerListSessions, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("DELETE /owner/sessions/{id}", s.requireOwnerScope(s.handleOwnerDeleteSession, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("POST /owner/proxy/visit", s.requireOwnerScope(s.handleOwnerProxyVisit, myucore.ScopeOwnerAdmin))

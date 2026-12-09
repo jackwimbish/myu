@@ -133,7 +133,7 @@ func (s *Service) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;background:#0f1115;color:#e6ebf5;padding:40px;max-width:680px;margin:auto"><h1>Book Curator AI</h1><p>External <code>myu</code> AI Service Node (<code>%s</code>).</p><p><a style="color:#34d399" href="myu://%s">Open in myu</a> · <a style="color:#60a5fa" href="/.well-known/myu.json">Manifest</a></p></body></html>`, s.Handle, s.Handle)
+		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;background:#0f1115;color:#e6ebf5;padding:40px;max-width:680px;margin:auto"><h1>Book Curator AI</h1><p>External <code>myu</code> AI Service Node (<code>%s</code>). Visit this handle from any <strong>myu</strong> Home Node browser.</p><p><a style="color:#60a5fa" href="/.well-known/myu.json">Manifest</a> · <a style="color:#34d399" href="/myu/view">Public View JSON</a></p></body></html>`, s.Handle)
 	})
 	mux.HandleFunc("GET /.well-known/myu.json", cors(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

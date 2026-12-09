@@ -5,6 +5,7 @@ import type { StewardProposal } from "../protocol/types";
 interface StewardDrawerProps {
   open: boolean;
   ownerConfigured: boolean;
+  proposalsTick?: number;
   onClose: () => void;
 }
 
@@ -15,6 +16,7 @@ interface StewardDrawerProps {
 export const StewardDrawer: React.FC<StewardDrawerProps> = ({
   open,
   ownerConfigured,
+  proposalsTick = 0,
   onClose,
 }) => {
   const [prompt, setPrompt] = useState("");
@@ -37,7 +39,7 @@ export const StewardDrawer: React.FC<StewardDrawerProps> = ({
 
   useEffect(() => {
     if (open && ownerConfigured) void loadProposals();
-  }, [open, ownerConfigured]);
+  }, [open, ownerConfigured, proposalsTick]);
 
   if (!open) return null;
 

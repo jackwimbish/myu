@@ -336,9 +336,9 @@
         curate their own visitor UIs, and reveal more of their world as rapport grows.
       </p>
       <div class="meta-row">
-        <span><strong>Status:</strong> v0 Architecture Complete — Ready for Prototype</span>
+        <span><strong>Status:</strong> v0 Built — Web-Native Architecture Refined</span>
         <span>•</span>
-        <span><strong>Last Updated:</strong> 2026-12-07</span>
+        <span><strong>Last Updated:</strong> 2026-12-08</span>
       </div>
     </header>
 
@@ -411,10 +411,10 @@
           </defs>
 
           <rect x="16" y="24" width="190" height="136" rx="12" fill="#1e232d" stroke="#2a3140" />
-          <text x="111" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Visitor (myu Browser)</text>
-          <text x="111" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Holds local device key</text>
-          <text x="111" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Anonymous by default;</text>
-          <text x="111" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">signs when identifying</text>
+          <text x="111" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Visitor (Web Browser)</text>
+          <text x="111" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">Zero local keys (HttpOnly)</text>
+          <text x="111" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Identified &amp; private proxy</text>
+          <text x="111" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">signed by Home Node</text>
 
           <rect x="295" y="24" width="210" height="136" rx="12" fill="#1e232d" stroke="#34d399" />
           <text x="400" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Target Node (Alice / AI)</text>
@@ -425,8 +425,8 @@
           <rect x="574" y="24" width="190" height="136" rx="12" fill="#1e232d" stroke="#2a3140" />
           <text x="669" y="54" text-anchor="middle" fill="#ffffff" font-size="14" font-weight="600">Bob's Home Node</text>
           <text x="669" y="76" text-anchor="middle" fill="#98a3b8" font-size="12">/.well-known/myu.json</text>
-          <text x="669" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Publishes root key &amp;</text>
-          <text x="669" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">root-signed device certs</text>
+          <text x="669" y="98" text-anchor="middle" fill="#98a3b8" font-size="11">Signs via node-1 key &amp;</text>
+          <text x="669" y="114" text-anchor="middle" fill="#98a3b8" font-size="11">publishes root-signed certs</text>
 
           <line x1="206" y1="64" x2="289" y2="64" stroke="#34d399" stroke-width="2" marker-end="url(#arrow)" />
           <text x="248" y="56" text-anchor="middle" fill="#34d399" font-size="11">1. Signed GET</text>
@@ -448,21 +448,21 @@
         <li><strong>Stable Root Identity &amp; Hostless Migration:</strong> Every node publishes a root <strong>Ed25519 public key</strong> (<code>rootKey</code>) and a root-signed handle binding (<code>handleSig</code>) in its manifest. External nodes key trust grants to <code>rootKey</code> (not just the handle), so migrating to a new host or domain works even if the old host vanishes—the new manifest simply presents the same <code>rootKey</code> with a fresh <code>handleSig</code>.</li>
       </ul>
 
-      <h4>1.2 Key Custody (Root-Signed Device Keys)</h4>
+      <h4>1.2 Key Custody, Owner Auth &amp; Hosting Trust Model</h4>
       <ul>
-        <li>Each client device (laptop, phone, CLI) generates its own local Ed25519 keypair and registers a <strong>root-signed device certificate</strong> (<code>{ keyId, publicKey, createdAt, expiresAt?, rootSig }</code>) in the user's home node manifest.</li>
-        <li>External nodes verify <em>both</em> the request's device signature and that the device key's <code>rootSig</code> was validly signed by <code>rootKey</code>—preventing a compromised host or DNS hijack from silently injecting rogue device keys.</li>
-        <li><strong>Custody Modes (Custodial Default + Self-Sovereign Upgrade):</strong> Hosted <code>user@host</code> accounts default to custodial <code>rootKey</code> management for frictionless email-like onboarding, with a built-in upgrade path to export or rotate to an offline/passkey-held <code>rootKey</code>. Standalone self-hosted nodes (<code>jack.dev</code>) control their own <code>rootKey</code> directly. Because <code>rootSig</code> is identical on the wire in both modes, external nodes verify them uniformly.</li>
-        <li>Compromised or lost devices can be revoked individually by removing them from the manifest without resetting relationships or copying private keys across devices.</li>
-        <li><strong>Scoped Device Keys (Planned Extension for Delegated Agents):</strong> Device certificates may optionally carry a root-signed <code>scopes</code> list (e.g., <code>["peer:visit", "steward:draft"]</code> vs. <code>["owner:admin"]</code>) so owners can issue least-privilege keys to external CLI/coding agents that can browse nodes, draft under <code>/private/*</code>, and create Steward approval proposals without gaining authority to self-approve trust, grant, or publish changes.</li>
+        <li><strong>Human Browser Auth (Passkeys / WebAuthn Primary, Bootstrap Token Fallback):</strong> Human web browsers hold <strong>zero Ed25519 private keys</strong>. Owners sign into their Home Node's <code>/app/</code> via <strong>Passkeys (WebAuthn)</strong> as the primary human authentication flow, receiving a revocable <code>HttpOnly; Secure; SameSite=Strict</code> session cookie. The static <code>ownerToken</code> is retained strictly for CLI bootstrap, initial passkey enrollment, and emergency recovery—protected by strict per-IP rate limiting on <code>POST /owner/auth/login</code>.</li>
+        <li><strong>Root-Signed Device Keys (Server &amp; Headless Agents):</strong> Because human laptops and phones authenticate through revocable Home-Node browser sessions, <code>deviceKeys[]</code> in <code>myu.json</code> is cleanly scoped to <strong>server keys</strong> (e.g., the Home Node's own <code>node-1</code> key used by <code>/owner/proxy/*</code>) and <strong>delegated headless agents</strong> (<code>myu-cli</code>, MCP servers, automation scripts). Each entry is a root-signed certificate (<code>{ keyId, publicKey, createdAt, expiresAt?, scopes?, rootSig }</code>).</li>
+        <li><strong>Least-Privilege Scoped Device Keys:</strong> Device certificates carry an optional root-signed <code>scopes</code> list (<code>owner:admin</code>, <code>owner:read</code>, <code>peer:visit</code>, <code>steward:draft</code>) covered by <code>rootSig</code>, allowing owners to issue narrow, revocable credentials to CLI/coding agents that can browse nodes, draft under <code>/private/*</code>, and create Steward approval proposals without authority to self-approve trust, grant, or publish changes.</li>
+        <li><strong>Personal-Node-First &amp; Multi-User Hosting Trust Boundary:</strong> Single-user personal nodes (e.g., 1-click personal VMs/containers on <code>exe.dev</code>, Fly.io, Railway, or a home server) are the primary recommended deployment model—your Home Node <em>is</em> your trusted computer, and routing peer visits through <code>/owner/proxy/*</code> actively improves privacy by hiding your residential/mobile IP. Multi-user shared hosting (<code>alice@myu.social</code>) remains supported as an explicit <em>trusted-host</em> convenience tier (with custodial <code>rootKey</code> defaults and a self-sovereign export/rotation upgrade path); because a shared host observes proxied identified traffic in plaintext, optional browser-side WebCrypto Ed25519 signing can be layered on later for shared-host privacy.</li>
+        <li>External nodes verify <em>both</em> the request's device signature and that the device key's <code>rootSig</code> was validly signed by <code>rootKey</code>—preventing a compromised host or DNS hijack from silently injecting rogue keys, and letting individual keys be revoked without resetting relationships.</li>
       </ul>
 
-      <h4>1.3 Visit Handshake, Replay Defense &amp; SSRF Protection</h4>
+      <h4>1.3 Visit Handshake, Anonymous Proxy, Replay Defense &amp; SSRF Protection</h4>
       <ul>
-        <li><strong>Anonymous by Default:</strong> Visiting an unknown node sends no identity headers, preventing unsolicited tracking by random nodes or AI services.</li>
-        <li><strong>Opt-In / Known-Node Identification:</strong> The browser auto-identifies to connected nodes or when the user explicitly chooses <em>Identify as me</em>.</li>
+        <li><strong>Anonymous by Default (Direct CORS + Optional Private Proxy):</strong> Visiting an unknown node sends no identity headers, preventing unsolicited tracking by random nodes or AI services. Logged-out visitors fetch directly from the browser via stateless Peer Protocol CORS; <strong>logged-in Home Node owners</strong> may route anonymous visits through <code>/owner/proxy/visit</code> with <code>anonymous: true</code> (stripping all <code>X-Myu-*</code> headers server-side) so anonymous browsing also hides their residential IP and never breaks if a third-party node misconfigures CORS.</li>
+        <li><strong>Opt-In / Known-Node Identification:</strong> The browser auto-identifies to connected nodes or when the user explicitly chooses <em>Identify as me</em>, routing through the Home Node's signing proxy.</li>
         <li><strong>Stateless Signed HTTP Headers:</strong> Requests carry <code>X-Myu-Actor</code>, <code>X-Myu-Key-Id</code>, <code>X-Myu-Timestamp</code> (short replay window, e.g. ±60s), <code>X-Myu-Nonce</code> (required on <code>POST</code>), and <code>X-Myu-Signature</code> over <code>(method, target-origin, path-and-canonical-query, timestamp, nonce, body-sha256)</code>. Target nodes track seen nonces across the timestamp window to prevent immediate replay of non-idempotent <code>POST /interact</code> calls, and may optionally return a short-lived session token to avoid re-verifying every click.</li>
-        <li><strong>SSRF &amp; Cache Guardrails:</strong> When resolving an unknown <code>X-Myu-Actor</code>'s <code>myu.json</code>, target nodes must resolve DNS first and block private, loopback, and link-local IP ranges (preventing SSRF/DNS rebinding), enforce tight timeouts and small manifest size caps, and cache manifests with a short TTL (e.g. 5–10 minutes) to balance lookup speed against device-revocation latency.</li>
+        <li><strong>SSRF &amp; Cache Guardrails:</strong> When resolving an unknown <code>X-Myu-Actor</code>'s <code>myu.json</code> (or proxying visits), nodes enforce post-DNS IP validation via <code>net.Dialer.Control</code> to block private, loopback, and link-local IP ranges (preventing SSRF/DNS rebinding), enforce tight timeouts and small manifest size caps, and cache manifests with a short TTL (e.g. 5–10 minutes) to balance lookup speed against key-revocation latency.</li>
       </ul>
 
       <h4>1.4 Trust Model, Anti-Spam &amp; Connection Flows</h4>
@@ -481,7 +481,7 @@
       </div>
       <ul>
         <li><strong>Knock / Intro (with Spam Controls &amp; Visible Chain of Vouching):</strong> Visitor sends a signed intro to <code>POST /interact</code>; the owner's Home Node cross-checks trusted peers' <code>links.json</code> to badge incoming knocks with mutual vouches (e.g., <em>"Vouched by Alice &amp; Ben"</em>) before the Steward surfaces them for tier/circle assignment. Nodes configure knock policies (<code>open</code> with rate limits, <code>vouched-by-friend</code> requiring a vouch in a trusted peer's <code>links.json</code>, or <code>invite-only</code>).</li>
-        <li><strong>One-Time Invite Link:</strong> Owner generates a high-entropy (≥128-bit) signed token (<code>myu://alice.dev?invite=...</code>) tied to a preset tier/circle; redeeming it via signed <code>claim_invite</code> atomically consumes the token (with rate limiting) and auto-promotes the visitor.</li>
+        <li><strong>One-Time Invite Link (Web-Native HTTPS):</strong> Owner generates a high-entropy (≥128-bit) signed token shared as a standard HTTPS URL (<code>https://alice.dev/?invite=...</code> or direct Home-Node deep link <code>/app/?visit=alice.dev&amp;invite=...</code>) tied to a preset tier/circle; the target node's public fallback page offers a 1-click "Open in my Home Node" handoff, and redeeming via signed <code>claim_invite</code> atomically consumes the token (with rate limiting) and auto-promotes the visitor.</li>
         <li><strong>Service Handshake:</strong> Connecting to an AI service node provisions per-user private state on the service while letting the user optionally grant a narrow, revocable read scope on their own node.</li>
       </ul>
     </section>
@@ -600,6 +600,12 @@
         <li>When a user grants <code>books.cool-ai.net</code> read access to <code>/lists/reading-list.md</code> (optionally with an expiration), their home node records a scoped peer rule keyed to the service's <code>rootKey</code>, and the AI service fetches the doc with a normal signed <code>GET /docs/lists/reading-list.md</code>.</li>
         <li>Revoking the rule on the user's home node cuts off access immediately.</li>
       </ul>
+
+      <h4>2.5 Peer Protocol CORS (Required for Web Interoperability)</h4>
+      <ul>
+        <li>All Peer Node Protocol endpoints (<code>/.well-known/myu*.json</code>, <code>GET /myu/view*</code>, <code>GET /myu/docs*</code>, <code>GET /myu/assets/*</code>, <code>POST /myu/interact</code>) <strong>MUST</strong> emit wildcard CORS headers (<code>Access-Control-Allow-Origin: *</code>, allowing <code>GET, POST, OPTIONS</code> and <code>X-Myu-*</code> headers, exposing <code>ETag</code>) and reply <code>204 No Content</code> to <code>OPTIONS</code> preflight requests.</li>
+        <li>Because the Peer Protocol authenticates strictly via stateless cryptographic headers (never cookies), wildcard CORS is safe (<code>Access-Control-Allow-Credentials</code> must never be set) and allows unauthenticated web browsers to visit any node directly. Private <code>/owner/*</code> endpoints remain strictly same-origin.</li>
+      </ul>
     </section>
 
     <section id="ui-model">
@@ -612,12 +618,12 @@
       <h4>3.1 Layered View Model (<code>GET /view</code>)</h4>
       <div class="grid-2">
         <div class="card">
-          <h5>Layer 1: Declarative Blocks + Theme (Default)</h5>
-          <p>JSON tree of built-in primitives (<code>Hero</code>, <code>Markdown</code>, <code>Feed</code>, <code>Grid</code>, <code>Card</code>, <code>Chat</code>, <code>ActionForm</code>, <code>NodeLinks</code>, <code>Button</code>) plus theme tokens. Zero XSS risk and trivial for LLM stewards to author.</p>
+          <h5>Layer 1: Declarative Blocks + Theme (Primary &amp; Expanding)</h5>
+          <p>Rich JSON tree of built-in primitives (<code>Hero</code>, <code>Markdown</code>, <code>Feed</code>, <code>Grid</code>, <code>Card</code>, <code>Chat</code>, <code>ActionForm</code>, <code>NodeLinks</code>, <code>Button</code>—expanding with media galleries, tables, and structured interactive cards) plus theme tokens. Zero XSS risk, seamless private-media proxying, and trivial for LLM stewards to author.</p>
         </div>
         <div class="card">
-          <h5>Layer 2: Sandboxed Web Bundle (Optional)</h5>
-          <p>Full-page <code>"mode": "sandbox"</code> or embeddable <code>Widget</code> block rendering self-contained HTML/CSS/JS inside an origin-isolated <code>iframe</code> (<code>sandbox="allow-scripts"</code>) talking strictly over a typed <code>postMessage</code> bridge.</p>
+          <h5>Layer 2: Sandboxed Inline Widgets (Optional Escape Hatch)</h5>
+          <p>Scoped embeddable <code>Widget</code> blocks (and optional full-page <code>sandbox</code> mode) rendering self-contained HTML/CSS/JS inside an origin-isolated <code>iframe</code> (<code>sandbox="allow-scripts"</code>) over a typed <code>postMessage</code> bridge. Kept narrow in v0/v1 so 95% of nodes rely solely on Layer 1.</p>
         </div>
       </div>
       <p>
@@ -642,7 +648,7 @@
         iframes communicate with the <code>myu</code> browser exclusively through 4 typed methods:
       </p>
       <ul>
-        <li><code>myu.navigate(target)</code> — Navigate within the current node (<code>/view/posts/1</code>) or jump to another node (<code>myu://bob.dev</code>). External navigation requires user activation.</li>
+        <li><code>myu.navigate(target)</code> — Navigate within the current node (<code>/view/posts/1</code>) or jump to another node by handle (<code>bob.dev</code>, <code>alice@myu.social</code>). External navigation requires user activation.</li>
         <li><code>myu.interact(payload)</code> — Send a signed (if identified) <code>POST /interact</code> back to the current node, with optional SSE streaming back to the UI.</li>
         <li><code>myu.requestIdentify()</code> — Trigger a native browser confirmation asking the visitor whether to identify themselves to this node.</li>
         <li><code>myu.requestGrant({ path, reason, expires })</code> — Trigger a native browser confirmation asking the visitor to grant this node scoped read access to a path on their own node.</li>
@@ -656,13 +662,13 @@
         <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node kind (<code>Human</code> vs <code>AI Service</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
         <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
         <li><strong>Home-Node Authenticated Media Proxy:</strong> Because <code>&lt;img&gt;</code> tags cannot attach <code>X-Myu-Signature</code> headers, identified private assets (<code>GET /myu/assets/:id</code>) stream through the user's Home Node proxy (<code>GET /owner/proxy/asset</code>, authorized by the browser's <code>HttpOnly</code> session cookie) while the Home Node attaches its signed headers server-side. Private photos remain revocable and never leak across nodes.</li>
-        <li><strong>Strict Sandbox CSP with Opt-In External Resources:</strong> Sandboxed views render inside origin-isolated iframes (<code>sandbox="allow-scripts"</code>) with strict default CSP (<code>default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) so unknown nodes can never leak visitor IPs or load third-party trackers silently. Nodes may declare external origins (CDNs, fonts, media embeds) in their view manifest; the browser exposes a native chrome opt-in ("Allow external resources for this node" — per-session) that selectively relaxes CSP for validated HTTPS origins.</li>
+        <li><strong>Strict Sandbox CSP &amp; Layer 1 Preference:</strong> Sandboxed inline widgets render inside origin-isolated <code>srcdoc</code> iframes (<code>sandbox="allow-scripts"</code>) with strict default CSP (<code>default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) and an optional per-session chrome opt-in for validated HTTPS external origins. Because browser <code>srcdoc</code> iframes rely on injected <code>&lt;meta&gt;</code> CSP (weaker than HTTP headers from a separate sandbox origin) and cannot directly fetch authenticated <code>/assets/:id</code> media without an extra bridge method, v0/v1 prioritizes expanding <strong>Layer 1 Declarative Blocks</strong> as the primary UI surface and keeps Layer 2 strictly as a lightweight inline widget escape hatch.</li>
       </ul>
 
-      <h4>3.4 Client Architecture (Home-Node-Served Web Browser + Public HTML Fallback + Headless Agent Access)</h4>
+      <h4>3.4 Client Architecture (Home-Node-Served PWA + Public HTTPS Fallback + Headless Agents)</h4>
       <ul>
-        <li><strong>Home-Node-Served Web Browser (Primary — <code>/app/</code>):</strong> The React/TypeScript browser client is embedded directly inside the single <code>myud</code> Go binary via <code>//go:embed</code> (zero install, works on desktop &amp; mobile immediately, zero Home-Node pairing config). Users sign in with a revocable <code>HttpOnly; SameSite=Strict</code> browser session—holding zero Ed25519 private keys in browser storage. <strong>Anonymous visits</strong> fetch directly from the browser via stateless Peer Protocol CORS (so even multi-user hosts never observe anonymous browsing); <strong>identified visits</strong> route through the Home Node's signing proxy (<code>/owner/proxy/*</code>), signed server-side by the node's device key.</li>
-        <li><strong>Lightweight Public HTML Fallback (<code>GET /</code>):</strong> Nodes render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) so links shared on the open web work instantly, paired with a link to <code>/app/</code>.</li>
+        <li><strong>Home-Node-Served Web Browser &amp; PWA (Primary — <code>/app/</code>):</strong> The React/TypeScript browser client is embedded directly inside the single <code>myud</code> Go binary via <code>//go:embed</code> and ships a <code>manifest.webmanifest</code> + app icon so users can install it on macOS, iOS, and Android via "Add to Home Screen" with zero app-store distribution or pairing config. Owners sign in via Passkeys (WebAuthn) or bootstrap <code>ownerToken</code> into a revocable <code>HttpOnly; SameSite=Strict</code> session (zero private keys in browser storage). Logged-out anonymous visits fetch directly via Peer CORS; logged-in owners route identified visits—and optionally <code>anonymous: true</code> IP-private visits—through <code>/owner/proxy/*</code>. Real-time knocks, DMs, peer pings, and Steward proposals stream live into <code>/app/</code> over <code>GET /owner/events</code> (SSE).</li>
+        <li><strong>Lightweight Public HTTPS Fallback (<code>GET /</code>):</strong> Nodes render a read-only public HTML view of their <code>Public</code>-tier declarative blocks on standard HTTPS (<code>https://jack.dev</code>) with standard HTTPS links (retiring clickable <code>myu://</code> links), invite handling (<code>/?invite=...</code>), and a lightweight "Open in my Home Node" handoff to <code>/app/?visit=...</code>.</li>
         <li><strong>Headless Agent Access (<code>myu-cli</code> &amp; MCP Server):</strong> Agents never need the web browser—they speak the stateless Ed25519 HTTP/JSON/Markdown protocol directly (either as autonomous <code>kind: "agent"</code> nodes or via delegated, revocable root-signed scoped device keys). <code>myu-cli</code> ships both a scriptable CLI and a zero-dependency MCP stdio server.</li>
       </ul>
     </section>
@@ -677,7 +683,8 @@
       <h4>4.1 Browser Workspace Layout</h4>
       <ul>
         <li><strong>Left Rail:</strong> Quick navigation for <em>My Node</em>, <em>Connections &amp; Trust</em> (friends, circles, pending knocks, active AI grants), <em>Pinned/Bookmarked Nodes</em>, and <em>Updates</em> from connected nodes.</li>
-        <li><strong>Main Viewport:</strong> Address bar (<code>myu://handle</code>), trusted anti-spoofing chrome bar, and the rendered node UI.</li>
+        <li><strong>Main Viewport:</strong> Address bar accepting normalized handles or HTTPS URLs (<code>jack.dev</code>, <code>alice@myu.social</code>), trusted anti-spoofing chrome bar, and the rendered node UI.</li>
+        <li><strong>Live Event Stream (<code>GET /owner/events</code>):</strong> Authenticated SSE push from the Home Node surfaces new knocks, incoming DMs, peer update pings, and Steward approval cards immediately without manual refresh polling.</li>
         <li><strong>Collapsible Steward Drawer:</strong> Always one click/shortcut away for authoring posts, editing docs, evolving visitor views, or inspecting trust state from anywhere in the app.</li>
       </ul>
 
@@ -734,7 +741,7 @@
       <h4>5.3 Staying Current (Updates Feed)</h4>
       <ul>
         <li><strong>Targeted Subscriptions + Instant Nudges:</strong> Connected peers may send a signed <code>subscribe</code> (<code>prefixes: ["/posts"]</code>) so the host fires lightweight, data-free <code>ping</code> nudges only to peers who opted in (and automatically to DM thread participants), giving real-time push responsiveness without blasting pings to every <code>Known</code> peer.</li>
-        <li><strong>Cursor-Based Pull Sync (Baseline):</strong> On receiving a <code>ping</code>—or on periodic fallback polling—home nodes fetch updates via signed <code>GET /docs?cursor=&lt;opaque&gt;</code> with ETag/conditional caching and server-issued monotonic cursors (avoiding clock skew), including <code>deleted[]</code> tombstones so removed or revoked docs clear cleanly from the Left Rail's <em>Updates</em> feed.</li>
+        <li><strong>Cursor-Based Pull Sync + Browser Push:</strong> On receiving a <code>ping</code>—or on periodic fallback polling—home nodes fetch updates via signed <code>GET /docs?cursor=&lt;opaque&gt;</code> with ETag/conditional caching and server-issued monotonic cursors (avoiding clock skew), including <code>deleted[]</code> tombstones, and push live notifications straight to connected <code>/app/</code> tabs over <code>GET /owner/events</code> (SSE) so the Left Rail's <em>Updates</em> feed stays current automatically.</li>
       </ul>
 
       <h4>5.4 Steward-Assisted Scouting</h4>
@@ -868,6 +875,11 @@
             <td>2026-12-07</td>
             <td>Switch to Home-Node-Served Browser Client</td>
             <td>Replaced the Tauri/Rust desktop shell with a React/TS web browser embedded directly inside <code>myud</code> at <code>/app/</code> (<code>//go:embed</code>). Added stateless Peer Protocol CORS (keeping anonymous visits direct from the browser), revocable <code>HttpOnly</code> browser sessions in SQLite, and a Home-Node signing proxy (<code>/owner/proxy/*</code>) so browsers hold zero private keys while working seamlessly across desktop and mobile.</td>
+          </tr>
+          <tr>
+            <td>2026-12-08</td>
+            <td>Web-Native Architecture Refinements</td>
+            <td>Aligned all downstream design choices with the web client pivot: (1) Prioritize expanding Layer 1 Declarative Blocks and keep Layer 2 <code>srcdoc</code> widgets narrow in v0/v1 due to <code>&lt;meta&gt;</code> CSP &amp; private-media limits; (2) Upgrade primary human Home-Node auth to Passkeys (WebAuthn) with rate-limited <code>ownerToken</code> bootstrap/recovery, focusing <code>deviceKeys[]</code> on server keys and scoped headless agents; (3) Retire clickable <code>myu://</code> links in favor of HTTPS invite/deep links (<code>/?invite=...</code>, <code>/app/?visit=...</code>) and make Peer Protocol CORS a formal <code>MUST</code> in <code>spec/protocol.md</code>; (4) Add optional <code>anonymous: true</code> Home-Node proxy mode for IP-private, CORS-resilient browsing when logged in; (5) Position 1-click personal nodes as the primary model and document multi-user shared hosting explicitly as a trusted-host tier; (6) Add <code>GET /owner/events</code> (SSE) real-time push and installable PWA manifest support for <code>/app/</code>.</td>
           </tr>
         </tbody>
       </table>

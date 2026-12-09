@@ -4,6 +4,7 @@ export type PendingModal =
   | { kind: "identify"; handle: string }
   | { kind: "grant"; handle: string; rootKey: string; path: string; reason: string; expires?: string }
   | { kind: "knock"; handle: string; endpoint: string }
+  | { kind: "claimInvite"; handle: string; endpoint: string; token: string }
   | { kind: "externalOrigins"; handle: string; origins: string[] };
 
 interface ApprovalModalProps {
@@ -12,6 +13,7 @@ interface ApprovalModalProps {
   onConfirmIdentify: () => void;
   onConfirmGrant: (path: string, expires?: string) => void;
   onConfirmKnock: (note: string) => void;
+  onConfirmClaimInvite: (token: string) => void;
   onConfirmExternalOrigins: () => void;
 }
 
@@ -25,6 +27,7 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   onConfirmIdentify,
   onConfirmGrant,
   onConfirmKnock,
+  onConfirmClaimInvite,
   onConfirmExternalOrigins,
 }) => {
   const [note, setNote] = useState("");
@@ -103,6 +106,29 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
                 }}
               >
                 Send Signed Knock
+              </button>
+            </div>
+          </>
+        )}
+
+        {modal.kind === "claimInvite" && (
+          <>
+            <h3 style={{ margin: "0 0 8px" }}>Claim one-time invite from {modal.handle}?</h3>
+            <p className="muted">
+              Your Home Node will send a signed <code>claim_invite</code> request to{" "}
+              <strong className="mono">{modal.handle}</strong> using this single-use token so they
+              can add you to their preset trust tier/circle:
+            </p>
+            <div className="diff-box">
+              {`TARGET: ${modal.handle}\nTOKEN:  ${modal.token.slice(0, 14)}...`}
+            </div>
+            <div className="modal-actions">
+              <button className="btn" onClick={onCancel}>Ignore Invite</button>
+              <button
+                className="btn btn-primary"
+                onClick={() => onConfirmClaimInvite(modal.token)}
+              >
+                Claim Invite &amp; Identify
               </button>
             </div>
           </>

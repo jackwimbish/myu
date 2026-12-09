@@ -71,7 +71,9 @@ func newTestNode(t *testing.T, router *inMemRouter, handle, displayName string) 
 	client := &http.Client{Transport: router, Timeout: 5 * time.Second}
 	resolver := myucore.NewManifestResolverWithClient(client, false, 5*time.Minute)
 	srv := httpapi.NewServer(st, resolver)
-	srv.Steward = steward.NewAgent(st, steward.LocalFallbackAdapter{}, srv.NotifySubscribers)
+	agent := steward.NewAgent(st, steward.LocalFallbackAdapter{}, srv.NotifySubscribers)
+	agent.OnEvent = srv.PublishEvent
+	srv.Steward = agent
 	router.register(handle, srv)
 	return st, srv
 }
@@ -123,7 +125,7 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 	client := &http.Client{Transport: router, Timeout: 5 * time.Second}
 
 	// Spin up Alice, Bob, Eve, and the external Book Curator AI service node.
-	aliceStore, _ := newTestNode(t, router, "alice.dev", "Alice")
+	aliceStore, aliceSrv := newTestNode(t, router, "alice.dev", "Alice")
 	bobStore, _ := newTestNode(t, router, "bob.dev", "Bob")
 	eveStore, _ := newTestNode(t, router, "eve.dev", "Eve")
 
@@ -688,4 +690,214 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 			t.Fatalf("expected revoked session cookie rejected with 401, got %d", afterResp.StatusCode)
 		}
 	})
+
+	// 11. Web-Native Polish: anonymous proxy mode, HTTPS invite & /open handoff, and login rate limiting.
+	t.Run("AnonymousProxyHTTPSInvitesAndLoginRateLimit", func(t *testing.T) {
+		// Create a fresh session for Bob.
+		loginPayload, _ := json.Marshal(map[string]string{"ownerToken": bobStore.Config().OwnerToken})
+		loginReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/auth/login", bytes.NewReader(loginPayload))
+		loginReq.Header.Set("Content-Type", "application/json")
+		loginReq.Header.Set("X-Forwarded-For", "198.51.100.10")
+		loginResp, err := client.Do(loginReq)
+		if err != nil || loginResp.StatusCode != http.StatusOK {
+			t.Fatalf("bob login failed: resp=%v err=%v", loginResp, err)
+		}
+		var bobCookie *http.Cookie
+		for _, c := range loginResp.Cookies() {
+			if c.Name == "myu_session" {
+				bobCookie = c
+			}
+		}
+		loginResp.Body.Close()
+		if bobCookie == nil {
+			t.Fatalf("missing session cookie")
+		}
+
+		// Anonymous Home-Node proxy visit to Alice strips X-Myu-* headers -> public view only, identified=false.
+		anonReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/proxy/visit", bytes.NewReader([]byte(`{"handle":"alice.dev","anonymous":true}`)))
+		anonReq.Header.Set("Content-Type", "application/json")
+		anonReq.AddCookie(bobCookie)
+		anonResp, err := client.Do(anonReq)
+		if err != nil || anonResp.StatusCode != http.StatusOK {
+			t.Fatalf("anonymous proxy visit failed: resp=%v err=%v", anonResp, err)
+		}
+		anonBytes, _ := io.ReadAll(anonResp.Body)
+		anonResp.Body.Close()
+		if strings.Contains(string(anonBytes), "/posts/secret-coffee.md") {
+			t.Fatalf("anonymous proxy visit leaked Friend-tier content: %s", string(anonBytes))
+		}
+		if !strings.Contains(string(anonBytes), `"identified":false`) {
+			t.Fatalf("expected identified:false on anonymous proxy visit, got: %s", string(anonBytes))
+		}
+
+		// HTTPS invite link & zero-JS /open Home-Node handoff.
+		invResp := doOwner(t, client, aliceStore, http.MethodPost, "https://alice.dev/owner/invites", []byte(`{"tier":"friend"}`))
+		var invOut struct {
+			Link    string `json:"link"`
+			AppLink string `json:"appLink"`
+			Invite  struct {
+				Token string `json:"token"`
+			} `json:"invite"`
+		}
+		_ = json.NewDecoder(invResp.Body).Decode(&invOut)
+		invResp.Body.Close()
+		if !strings.HasPrefix(invOut.Link, "https://alice.dev/?invite=") {
+			t.Fatalf("expected HTTPS invite link, got %q", invOut.Link)
+		}
+		if !strings.Contains(invOut.AppLink, "/app/?visit=alice.dev&invite=") {
+			t.Fatalf("expected /app/ deep link, got %q", invOut.AppLink)
+		}
+
+		// Public fallback page with ?invite=... renders invite handoff form with strict CSP.
+		fbResp, err := client.Get(invOut.Link)
+		if err != nil || fbResp.StatusCode != http.StatusOK {
+			t.Fatalf("invite fallback page failed: resp=%v err=%v", fbResp, err)
+		}
+		fbBytes, _ := io.ReadAll(fbResp.Body)
+		fbResp.Body.Close()
+		if !strings.Contains(string(fbBytes), `action="/open"`) || !strings.Contains(string(fbBytes), invOut.Invite.Token) {
+			t.Fatalf("expected /open handoff form with invite token in fallback HTML")
+		}
+
+		// GET /open redirects safely to visitor's Home Node /app/?visit=...&invite=... (no-redirect client).
+		noRedirectClient := &http.Client{
+			Transport: client.Transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		openResp, err := noRedirectClient.Get("https://alice.dev/open?home=bob.dev&visit=alice.dev&invite=" + invOut.Invite.Token)
+		if err != nil || openResp.StatusCode != http.StatusFound {
+			t.Fatalf("expected 302 from /open, got resp=%v err=%v", openResp, err)
+		}
+		loc := openResp.Header.Get("Location")
+		openResp.Body.Close()
+		expectedLoc := "https://bob.dev/app/?invite=" + invOut.Invite.Token + "&visit=alice.dev"
+		if loc != expectedLoc {
+			t.Fatalf("unexpected /open redirect location: got %q want %q", loc, expectedLoc)
+		}
+
+		// Malicious /open home parameter is rejected (prevents open redirect / javascript:).
+		badOpen, _ := noRedirectClient.Get("https://alice.dev/open?home=javascript:alert(1)")
+		badOpen.Body.Close()
+		if badOpen.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 on invalid /open home handle, got %d", badOpen.StatusCode)
+		}
+
+		// Per-IP brute-force rate limit on POST /owner/auth/login.
+		attackerIP := "203.0.113.77"
+		for i := 0; i < 10; i++ {
+			req, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/auth/login", bytes.NewReader([]byte(`{"ownerToken":"wrong-token"}`)))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Forwarded-For", attackerIP)
+			resp, _ := client.Do(req)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("attempt %d: expected 401, got %d", i+1, resp.StatusCode)
+			}
+		}
+		blockedReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/auth/login", bytes.NewReader([]byte(`{"ownerToken":"wrong-token"}`)))
+		blockedReq.Header.Set("Content-Type", "application/json")
+		blockedReq.Header.Set("X-Forwarded-For", attackerIP)
+		blockedResp, _ := client.Do(blockedReq)
+		blockedResp.Body.Close()
+		if blockedResp.StatusCode != http.StatusTooManyRequests || blockedResp.Header.Get("Retry-After") == "" {
+			t.Fatalf("expected 429 with Retry-After on 11th failed attempt, got status=%d retry=%q", blockedResp.StatusCode, blockedResp.Header.Get("Retry-After"))
+		}
+
+		// A different IP can still log in cleanly.
+		okReq, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/auth/login", bytes.NewReader(loginPayload))
+		okReq.Header.Set("Content-Type", "application/json")
+		okReq.Header.Set("X-Forwarded-For", "198.51.100.99")
+		okResp, _ := client.Do(okReq)
+		okResp.Body.Close()
+		if okResp.StatusCode != http.StatusOK {
+			t.Fatalf("expected other IP login to succeed with 200, got %d", okResp.StatusCode)
+		}
+	})
+
+	// 12. Real-Time Owner SSE Push (GET /owner/events).
+	t.Run("OwnerEventsSSEStream", func(t *testing.T) {
+		// Unauthenticated /owner/events must be rejected.
+		unauthResp, err := client.Get("https://alice.dev/owner/events")
+		if err != nil {
+			t.Fatalf("unauth /owner/events: %v", err)
+		}
+		unauthResp.Body.Close()
+		if unauthResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauth /owner/events, got %d", unauthResp.StatusCode)
+		}
+
+		// Connect a streaming SSE writer directly to Alice's Server with a cancellable context.
+		pr, pw := io.Pipe()
+		sseWriter := &pipeSSEWriter{header: make(http.Header), pw: pw}
+		ctx, cancel := context.WithCancel(context.Background())
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://alice.dev/owner/events", nil)
+		req.Header.Set("Authorization", "Bearer "+aliceStore.Config().OwnerToken)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			defer pw.Close()
+			aliceSrv.ServeHTTP(sseWriter, req)
+		}()
+
+		// Read until ready, then trigger a real peer ping from Bob + a Steward proposal on Alice!
+		buf := make([]byte, 4096)
+		readChunk := func() string {
+			n, rErr := pr.Read(buf)
+			if rErr != nil {
+				t.Fatalf("read SSE chunk: %v", rErr)
+			}
+			return string(buf[:n])
+		}
+
+		ready := readChunk()
+		if !strings.Contains(ready, "event: ready") {
+			t.Fatalf("expected initial ready event, got %q", ready)
+		}
+
+		// Trigger a live peer ping from Bob -> Alice.
+		pingResp := doSigned(t, client, bobStore, http.MethodPost, "https://alice.dev/myu/interact",
+			[]byte(`{"type":"ping","reason":"updated","prefix":"/posts"}`), nil)
+		pingResp.Body.Close()
+		if pingResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("ping status %d", pingResp.StatusCode)
+		}
+		pingChunk := readChunk()
+		if !strings.Contains(pingChunk, "event: ping") || !strings.Contains(pingChunk, "bob.dev") {
+			t.Fatalf("expected live SSE ping event, got %q", pingChunk)
+		}
+
+		// Trigger a live Steward proposal on Alice.
+		propResp := doOwner(t, client, aliceStore, http.MethodPost, "https://alice.dev/owner/steward/chat",
+			[]byte(`{"intent":"propose_publish","args":{"path":"/posts/live.md","body":"Live!","minTier":"public"}}`))
+		propResp.Body.Close()
+		if propResp.StatusCode != http.StatusAccepted {
+			t.Fatalf("steward proposal status %d", propResp.StatusCode)
+		}
+		propChunk := readChunk()
+		if !strings.Contains(propChunk, "event: proposal") || !strings.Contains(propChunk, "/posts/live.md") {
+			t.Fatalf("expected live SSE proposal event, got %q", propChunk)
+		}
+
+		cancel()
+		_ = pr.Close()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("SSE handler did not exit cleanly after context cancel")
+		}
+	})
 }
+
+type pipeSSEWriter struct {
+	header http.Header
+	status int
+	pw     *io.PipeWriter
+}
+
+func (w *pipeSSEWriter) Header() http.Header         { return w.header }
+func (w *pipeSSEWriter) WriteHeader(code int)        { w.status = code }
+func (w *pipeSSEWriter) Write(p []byte) (int, error) { return w.pw.Write(p) }
+func (w *pipeSSEWriter) Flush()                      {}

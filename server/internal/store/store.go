@@ -294,6 +294,17 @@ CREATE TABLE IF NOT EXISTS browser_sessions (
   last_seen_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY,
+  credential_id TEXT NOT NULL UNIQUE,
+  public_key_spki BLOB NOT NULL,
+  alg INTEGER NOT NULL,
+  sign_count INTEGER NOT NULL DEFAULT 0,
+  label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  last_used_at TEXT NOT NULL DEFAULT ''
+);
 `
 	_, err := s.db.Exec(schema)
 	return err
@@ -1344,4 +1355,108 @@ func (s *Store) DeleteSessionByToken(ctx context.Context, rawToken string) error
 	hash := myucore.BodySHA256Hex([]byte(rawToken))
 	_, err := s.db.ExecContext(ctx, `DELETE FROM browser_sessions WHERE token_hash = ?`, hash)
 	return err
+}
+
+// PasskeyRecord represents a WebAuthn passkey enrolled for passwordless owner sign-in on this Home Node.
+type PasskeyRecord struct {
+	ID            string    `json:"id"`
+	CredentialID  string    `json:"credentialId"` // base64url unpadded
+	PublicKeySPKI []byte    `json:"-"`
+	Alg           int       `json:"alg"` // COSE alg: -7 (ES256), -8 (Ed25519), -257 (RS256)
+	SignCount     uint32    `json:"signCount"`
+	Label         string    `json:"label"`
+	CreatedAt     time.Time `json:"createdAt"`
+	LastUsedAt    string    `json:"lastUsedAt,omitempty"`
+}
+
+// CreatePasskey stores a newly verified WebAuthn passkey credential.
+func (s *Store) CreatePasskey(ctx context.Context, credID string, pubSPKI []byte, alg int, signCount uint32, label string) (PasskeyRecord, error) {
+	if strings.TrimSpace(credID) == "" || len(pubSPKI) == 0 {
+		return PasskeyRecord{}, fmt.Errorf("credentialId and publicKey required")
+	}
+	idTok, err := myucore.RandomToken(10)
+	if err != nil {
+		return PasskeyRecord{}, err
+	}
+	now := time.Now().UTC()
+	if strings.TrimSpace(label) == "" {
+		label = "Passkey"
+	}
+	rec := PasskeyRecord{
+		ID:            "pk_" + idTok,
+		CredentialID:  credID,
+		PublicKeySPKI: append([]byte(nil), pubSPKI...),
+		Alg:           alg,
+		SignCount:     signCount,
+		Label:         strings.TrimSpace(label),
+		CreatedAt:     now,
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO passkeys (id, credential_id, public_key_spki, alg, sign_count, label, created_at, last_used_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, '')`,
+		rec.ID, rec.CredentialID, rec.PublicKeySPKI, rec.Alg, rec.SignCount, rec.Label, now.Format(time.RFC3339Nano))
+	if err != nil {
+		return PasskeyRecord{}, err
+	}
+	return rec, nil
+}
+
+// GetPasskeyByCredentialID looks up an enrolled passkey by its base64url credential ID.
+func (s *Store) GetPasskeyByCredentialID(ctx context.Context, credID string) (PasskeyRecord, bool, error) {
+	var rec PasskeyRecord
+	var createdStr string
+	err := s.db.QueryRowContext(ctx, `
+SELECT id, credential_id, public_key_spki, alg, sign_count, label, created_at, last_used_at
+FROM passkeys WHERE credential_id = ?`, credID).
+		Scan(&rec.ID, &rec.CredentialID, &rec.PublicKeySPKI, &rec.Alg, &rec.SignCount, &rec.Label, &createdStr, &rec.LastUsedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return PasskeyRecord{}, false, nil
+		}
+		return PasskeyRecord{}, false, err
+	}
+	rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
+	return rec, true, nil
+}
+
+// ListPasskeys returns all enrolled passkeys newest first.
+func (s *Store) ListPasskeys(ctx context.Context) ([]PasskeyRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, credential_id, alg, sign_count, label, created_at, last_used_at
+FROM passkeys ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PasskeyRecord{}
+	for rows.Next() {
+		var rec PasskeyRecord
+		var createdStr string
+		if err := rows.Scan(&rec.ID, &rec.CredentialID, &rec.Alg, &rec.SignCount, &rec.Label, &createdStr, &rec.LastUsedAt); err != nil {
+			return nil, err
+		}
+		rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// TouchPasskey updates a passkey's sign_count and last_used_at after a verified sign-in.
+func (s *Store) TouchPasskey(ctx context.Context, id string, signCount uint32, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+UPDATE passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?`,
+		signCount, now.UTC().Format(time.RFC3339Nano), id)
+	return err
+}
+
+// DeletePasskey revokes an enrolled passkey by ID.
+func (s *Store) DeletePasskey(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM passkeys WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }

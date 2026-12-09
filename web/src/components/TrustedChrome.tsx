@@ -44,7 +44,7 @@ export const TrustedChrome: React.FC<TrustedChromeProps> = ({
     <div className="trusted-chrome" role="region" aria-label="Trusted node identity bar">
       <div className="trusted-chrome-left">
         <span className="mono" style={{ fontWeight: 700 }}>
-          myu://{manifest.handle}
+          {manifest.handle}
         </span>
         <span className={`badge ${manifest.kind === "agent" ? "badge-blue" : "badge-green"}`}>
           {manifest.kind === "agent" ? "AI Service" : "Human Node"}

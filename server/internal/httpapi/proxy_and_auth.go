@@ -6,14 +6,103 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"myu/server/internal/myucore"
 )
 
 const sessionCookieName = "myu_session"
+
+type loginRateLimiter struct {
+	mu       sync.Mutex
+	maxFails int
+	window   time.Duration
+	attempts map[string][]time.Time
+}
+
+func newLoginRateLimiter(maxFails int, window time.Duration) *loginRateLimiter {
+	return &loginRateLimiter{
+		maxFails: maxFails,
+		window:   window,
+		attempts: make(map[string][]time.Time),
+	}
+}
+
+func (l *loginRateLimiter) check(ip string, now time.Time) (allowed bool, retryAfter time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-l.window)
+	prev := l.attempts[ip]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) == 0 {
+		delete(l.attempts, ip)
+		return true, 0
+	}
+	l.attempts[ip] = kept
+	if len(kept) >= l.maxFails {
+		wait := kept[0].Add(l.window).Sub(now)
+		if wait < time.Second {
+			wait = time.Second
+		}
+		return false, wait
+	}
+	return true, 0
+}
+
+func (l *loginRateLimiter) recordFailure(ip string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	// Bound map size under spoofed-IP floods by pruning stale entries if needed.
+	if len(l.attempts) > 4096 {
+		cutoff := now.Add(-l.window)
+		for k, times := range l.attempts {
+			var kept []time.Time
+			for _, ts := range times {
+				if ts.After(cutoff) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(l.attempts, k)
+			} else {
+				l.attempts[k] = kept
+			}
+		}
+	}
+	l.attempts[ip] = append(l.attempts[ip], now)
+}
+
+func (l *loginRateLimiter) reset(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.attempts, ip)
+}
+
+func clientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		first, _, _ := strings.Cut(xff, ",")
+		if ip := strings.TrimSpace(first); ip != "" {
+			return ip
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
 
 // withPeerCORS adds permissive CORS headers to stateless Peer Node Protocol endpoints.
 // Because myu authenticates peer calls via stateless X-Myu-* header signatures (never cookies),
@@ -76,12 +165,14 @@ func friendlySessionLabel(ua string) string {
 
 func (s *Server) handleAuthSessionInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Store.Config()
+	passkeys, _ := s.Store.ListPasskeys(r.Context())
 	resp := map[string]any{
 		"authenticated": false,
 		"handle":        cfg.Handle,
 		"displayName":   cfg.DisplayName,
 		"kind":          cfg.Kind,
 		"rootKey":       cfg.RootKey,
+		"passkeyCount":  len(passkeys),
 	}
 	if cookie, err := r.Cookie(sessionCookieName); err == nil {
 		if sess, ok, err := s.Store.ValidateSession(r.Context(), cookie.Value, time.Now().UTC()); err == nil && ok {
@@ -94,6 +185,16 @@ func (s *Server) handleAuthSessionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	now := time.Now().UTC()
+	ip := clientIP(r)
+	if s.loginLimiter != nil {
+		if ok, retryAfter := s.loginLimiter.check(ip, now); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
+			writeError(w, http.StatusTooManyRequests, "too many failed sign-in attempts; try again later")
+			return
+		}
+	}
+
 	body, err := readBodyLimited(r, 64<<10)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -109,8 +210,14 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.Store.Config()
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(req.OwnerToken)), []byte(cfg.OwnerToken)) != 1 {
+		if s.loginLimiter != nil {
+			s.loginLimiter.recordFailure(ip, now)
+		}
 		writeError(w, http.StatusUnauthorized, "invalid owner token")
 		return
+	}
+	if s.loginLimiter != nil {
+		s.loginLimiter.reset(ip)
 	}
 	label := strings.TrimSpace(req.Label)
 	if label == "" {
@@ -172,7 +279,9 @@ func (s *Server) handleOwnerDeleteSession(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked", "id": id})
 }
 
-// handleOwnerProxyVisit resolves target handle and fetches GET /view signed by this Home Node's device key.
+// handleOwnerProxyVisit resolves target handle and fetches GET /view.
+// By default it signs with this Home Node's device key; when anonymous=true, it strips all X-Myu-*
+// identity headers so logged-in owners get IP-private, CORS-resilient anonymous browsing.
 func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 	body, err := readBodyLimited(r, 64<<10)
 	if err != nil {
@@ -180,8 +289,9 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Handle   string `json:"handle"`
-		ViewPath string `json:"viewPath"`
+		Handle    string `json:"handle"`
+		ViewPath  string `json:"viewPath"`
+		Anonymous bool   `json:"anonymous"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.Handle) == "" {
 		writeError(w, http.StatusBadRequest, "handle required")
@@ -195,10 +305,10 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Fast-path when visiting our own Home Node as identified owner!
+	// Fast-path when visiting our own Home Node.
 	if strings.EqualFold(parsed.Normalized, cfg.Handle) {
 		viewPath := "/" + strings.TrimPrefix(strings.TrimSpace(req.ViewPath), "/")
-		ownerVisitor := myucore.Visitor{
+		visitor := myucore.Visitor{
 			Handle:   cfg.Handle,
 			RootKey:  cfg.RootKey,
 			KeyID:    cfg.ServerKeyID,
@@ -206,7 +316,10 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 			Tier:     myucore.TierOwner,
 			IsOwner:  true,
 		}
-		view, err := s.buildFilteredView(r.Context(), viewPath, ownerVisitor, time.Now().UTC())
+		if req.Anonymous {
+			visitor = myucore.Visitor{Tier: myucore.TierPublic, Anonymous: true}
+		}
+		view, err := s.buildFilteredView(r.Context(), viewPath, visitor, time.Now().UTC())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -214,7 +327,7 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"manifest":   cfg.Manifest(),
 			"view":       view,
-			"identified": true,
+			"identified": !req.Anonymous,
 		})
 		return
 	}
@@ -231,20 +344,22 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 		viewURL += "/" + cleanSub
 	}
 
-	priv, err := cfg.ServerDevicePrivateKey()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, viewURL, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	upReq.Header.Set("Accept", "application/json")
-	if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, nil, time.Now().UTC(), ""); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if !req.Anonymous {
+		priv, err := cfg.ServerDevicePrivateKey()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, nil, time.Now().UTC(), ""); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 
 	upResp, err := s.Resolver.Client().Do(upReq)
@@ -266,11 +381,12 @@ func (s *Server) handleOwnerProxyVisit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"manifest":   manifest,
 		"view":       view,
-		"identified": true,
+		"identified": !req.Anonymous,
 	})
 }
 
-// handleOwnerProxyInteract sends a Home-Node-signed POST /interact to an external node (with SSE chunk support).
+// handleOwnerProxyInteract sends a POST /interact to an external node (with SSE chunk support).
+// Signs with this Home Node's device key unless anonymous=true is explicitly requested.
 func (s *Server) handleOwnerProxyInteract(w http.ResponseWriter, r *http.Request) {
 	body, err := readBodyLimited(r, 2<<20)
 	if err != nil {
@@ -281,6 +397,7 @@ func (s *Server) handleOwnerProxyInteract(w http.ResponseWriter, r *http.Request
 		Endpoint  string          `json:"endpoint"`
 		Payload   json.RawMessage `json:"payload"`
 		StreamSSE bool            `json:"streamSse"`
+		Anonymous bool            `json:"anonymous"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil || strings.TrimSpace(req.Endpoint) == "" {
 		writeError(w, http.StatusBadRequest, "endpoint and payload required")
@@ -288,12 +405,6 @@ func (s *Server) handleOwnerProxyInteract(w http.ResponseWriter, r *http.Request
 	}
 
 	cfg := s.Store.Config()
-	priv, err := cfg.ServerDevicePrivateKey()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	interactURL := strings.TrimSuffix(req.Endpoint, "/") + "/interact"
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, interactURL, bytes.NewReader(req.Payload))
 	if err != nil {
@@ -306,9 +417,16 @@ func (s *Server) handleOwnerProxyInteract(w http.ResponseWriter, r *http.Request
 	} else {
 		upReq.Header.Set("Accept", "application/json")
 	}
-	if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, req.Payload, time.Now().UTC(), ""); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if !req.Anonymous {
+		priv, err := cfg.ServerDevicePrivateKey()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, req.Payload, time.Now().UTC(), ""); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 
 	upResp, err := s.Resolver.Client().Do(upReq)
@@ -351,20 +469,23 @@ func (s *Server) handleOwnerProxyAsset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := s.Store.Config()
-	priv, err := cfg.ServerDevicePrivateKey()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	anonymous := r.URL.Query().Get("anonymous") == "1" || strings.EqualFold(r.URL.Query().Get("anonymous"), "true")
 	target := strings.TrimSuffix(endpoint, "/") + "/assets/" + id
 	upReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, nil, time.Now().UTC(), ""); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+	if !anonymous {
+		priv, err := cfg.ServerDevicePrivateKey()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, nil, time.Now().UTC(), ""); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	upResp, err := s.Resolver.Client().Do(upReq)
 	if err != nil {

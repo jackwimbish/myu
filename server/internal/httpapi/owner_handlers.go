@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -89,6 +90,7 @@ func (s *Server) handleOwnerPutDoc(w http.ResponseWriter, r *http.Request) {
 	}
 	// Fire targeted data-free pings to peers subscribed to this path prefix.
 	s.NotifySubscribers(r.Context(), doc.Path, "updated")
+	s.PublishEvent("doc_changed", "Updated "+doc.Path, s.Store.Config().Handle, doc.Path)
 	writeJSON(w, http.StatusOK, doc)
 }
 
@@ -99,6 +101,7 @@ func (s *Server) handleOwnerDeleteDoc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.NotifySubscribers(r.Context(), docPath, "deleted")
+	s.PublishEvent("doc_changed", "Deleted "+docPath, s.Store.Config().Handle, docPath)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -186,6 +189,7 @@ func (s *Server) handleOwnerUpsertPeer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.PublishEvent("peer_changed", fmt.Sprintf("Updated peer %s (%s)", peer.Handle, peer.Tier), peer.Handle, peer.RootKey)
 	writeJSON(w, http.StatusOK, peer)
 }
 
@@ -259,9 +263,14 @@ func (s *Server) handleOwnerCreateInvite(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	cfg := s.Store.Config()
+	baseURL := strings.TrimSuffix(strings.TrimSuffix(cfg.Endpoint, "/"), "/myu")
+	if baseURL == "" {
+		baseURL = "https://" + cfg.Handle
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"invite": inv,
-		"link":   fmt.Sprintf("myu://%s?invite=%s", cfg.Handle, inv.Token),
+		"invite":  inv,
+		"link":    fmt.Sprintf("%s/?invite=%s", baseURL, url.QueryEscape(inv.Token)),
+		"appLink": fmt.Sprintf("%s/app/?visit=%s&invite=%s", baseURL, url.QueryEscape(cfg.Handle), url.QueryEscape(inv.Token)),
 	})
 }
 
@@ -307,6 +316,7 @@ func (s *Server) handleOwnerResolveKnock(w http.ResponseWriter, r *http.Request)
 			})
 		}()
 	}
+	s.PublishEvent("peer_changed", fmt.Sprintf("Knock from %s %s", k.Handle, req.Decision), k.Handle, k.ID)
 	writeJSON(w, http.StatusOK, k)
 }
 

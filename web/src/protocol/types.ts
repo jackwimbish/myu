@@ -175,6 +175,17 @@ export interface AuthSessionInfo {
   rootKey?: string;
   sessionId?: string;
   sessionLabel?: string;
+  passkeyCount?: number;
+}
+
+export interface PasskeyRecord {
+  id: string;
+  credentialId: string;
+  alg: number;
+  signCount: number;
+  label: string;
+  createdAt: string;
+  lastUsedAt?: string;
 }
 
 export interface BrowserSession {

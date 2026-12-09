@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { loginWithOwnerToken, ownerRequest } from "../bridge/client";
+import {
+  isPasskeySupported,
+  loginWithOwnerToken,
+  loginWithPasskey,
+  ownerRequest,
+  registerPasskey,
+} from "../bridge/client";
 import type {
   AuthSessionInfo,
   BrowserSession,
@@ -7,6 +13,7 @@ import type {
   DeviceScope,
   Doc,
   KnockRecord,
+  PasskeyRecord,
   PeerRecord,
   ScopedGrant,
   Tier,
@@ -18,6 +25,9 @@ import { ViewRenderer } from "./ViewRenderer";
 interface OwnerPanelsProps {
   tab: "my-node" | "connections" | "updates" | "settings";
   auth: AuthSessionInfo;
+  docsTick?: number;
+  connectionsTick?: number;
+  updatesTick?: number;
   onAuthChanged: (a: AuthSessionInfo) => void;
   onNavigateNode: (handle: string) => void;
   onRefreshRelationships: () => void;
@@ -26,6 +36,9 @@ interface OwnerPanelsProps {
 export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   tab,
   auth,
+  docsTick = 0,
+  connectionsTick = 0,
+  updatesTick = 0,
   onAuthChanged,
   onNavigateNode,
   onRefreshRelationships,
@@ -56,8 +69,11 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   // Updates feed
   const [updates, setUpdates] = useState<UpdateEvent[]>([]);
 
-  // Sessions & Scoped Agent Keys state
+  // Sessions, Passkeys & Scoped Agent Keys state
   const [sessions, setSessions] = useState<BrowserSession[]>([]);
+  const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
+  const [passkeyLabel, setPasskeyLabel] = useState("");
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [enrolledDevices, setEnrolledDevices] = useState<DeviceKey[]>([]);
   const [agentKeyId, setAgentKeyId] = useState("agent-cli-1");
   const [agentPublicKey, setAgentPublicKey] = useState("");
@@ -66,12 +82,14 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   const loadSessionsAndKeys = async () => {
     setError("");
     try {
-      const [statusRes, sessRes] = await Promise.all([
+      const [statusRes, sessRes, pkRes] = await Promise.all([
         ownerRequest<{ deviceKeys: DeviceKey[] }>("GET", "/owner/status"),
         ownerRequest<{ sessions: BrowserSession[] }>("GET", "/owner/sessions"),
+        ownerRequest<{ passkeys: PasskeyRecord[] }>("GET", "/owner/passkeys"),
       ]);
       setEnrolledDevices(statusRes.deviceKeys ?? []);
       setSessions(sessRes.sessions ?? []);
+      setPasskeys(pkRes.passkeys ?? []);
     } catch (e) {
       setError(String(e));
     }
@@ -123,9 +141,10 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
     if (tab === "connections") void loadConnections();
     if (tab === "updates") void loadUpdates();
     if (tab === "settings") void loadSessionsAndKeys();
-  }, [tab, previewAs, auth.authenticated]);
+  }, [tab, previewAs, auth.authenticated, docsTick, connectionsTick, updatesTick]);
 
   if (!auth.authenticated) {
+    const hasPasskeys = (auth.passkeyCount ?? 0) > 0 && isPasskeySupported();
     return (
       <div>
         <h2>Sign In to {auth.handle || "Your Home Node"}</h2>
@@ -137,6 +156,32 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
             signs all outbound identified visits on your behalf—zero private keys stored in browser
             storage.
           </p>
+
+          {hasPasskeys && (
+            <div style={{ marginTop: 14, paddingBottom: 14, borderBottom: "1px solid var(--border)" }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%" }}
+                disabled={passkeyBusy}
+                onClick={async () => {
+                  setError("");
+                  setPasskeyBusy(true);
+                  try {
+                    const next = await loginWithPasskey();
+                    onAuthChanged({ ...next, passkeyCount: auth.passkeyCount });
+                  } catch (err) {
+                    setError(String(err));
+                  } finally {
+                    setPasskeyBusy(false);
+                  }
+                }}
+              >
+                {passkeyBusy ? "Waiting for Passkey..." : "Sign In with Passkey"}
+              </button>
+            </div>
+          )}
+
           <form
             style={{ display: "grid", gap: 10, marginTop: 12 }}
             onSubmit={async (e) => {
@@ -145,7 +190,7 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
               try {
                 const next = await loginWithOwnerToken(tokenInput);
                 setTokenInput("");
-                onAuthChanged(next);
+                onAuthChanged({ ...next, passkeyCount: auth.passkeyCount });
               } catch (err) {
                 setError(String(err));
               }
@@ -162,7 +207,9 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
               style={{ position: "absolute", width: 1, height: 1, opacity: 0, pointerEvents: "none" }}
             />
             <label>
-              <div className="muted">Owner Token</div>
+              <div className="muted">
+                {hasPasskeys ? "Owner Token (Bootstrap / Recovery)" : "Owner Token"}
+              </div>
               <input
                 className="input mono"
                 name="password"
@@ -174,8 +221,8 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
                 required
               />
             </label>
-            <button type="submit" className="btn btn-primary">
-              Sign In
+            <button type="submit" className={hasPasskeys ? "btn" : "btn btn-primary"}>
+              {hasPasskeys ? "Sign In with Owner Token" : "Sign In"}
             </button>
           </form>
           {error && <p style={{ color: "var(--red)", marginTop: 10 }}>{error}</p>}
@@ -185,10 +232,12 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
   }
 
   if (tab === "settings") {
+    const algLabel = (alg: number) =>
+      alg === -7 ? "ES256" : alg === -8 ? "Ed25519" : alg === -257 ? "RS256" : `alg:${alg}`;
     return (
       <div>
         <div className="between" style={{ marginBottom: 14 }}>
-          <h2 style={{ margin: 0 }}>Sessions &amp; Scoped Keys</h2>
+          <h2 style={{ margin: 0 }}>Passkeys, Sessions &amp; Scoped Keys</h2>
           <button className="btn btn-sm" onClick={() => void loadSessionsAndKeys()}>
             Refresh
           </button>
@@ -202,11 +251,99 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
           <p className="muted">
             Identified visits and private media loads are signed server-side by{" "}
             <code className="mono">{auth.handle}</code> (key <code>node-1</code>) using your
-            revocable <code>HttpOnly</code> browser session. Anonymous visits go directly from your
-            browser.
+            revocable <code>HttpOnly</code> browser session. Logged-in anonymous visits also proxy
+            through your Home Node with identity headers stripped.
           </p>
           {notice && <p style={{ color: "var(--accent)", marginTop: 8 }}>{notice}</p>}
           {error && <p style={{ color: "var(--red)", marginTop: 8 }}>{error}</p>}
+        </div>
+
+        {/* Passkeys (WebAuthn) */}
+        <div className="card">
+          <div className="between" style={{ marginBottom: 8 }}>
+            <h4 style={{ margin: 0 }}>Passkeys ({passkeys.length})</h4>
+            {!isPasskeySupported() && (
+              <span className="badge badge-muted">WebAuthn unavailable in this browser</span>
+            )}
+          </div>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Enroll a Touch ID, Face ID, YubiKey, or 1Password Passkey for phishing-resistant sign-in
+            without pasting your static owner token.
+          </p>
+          {passkeys.length === 0 ? (
+            <p className="muted">No passkeys enrolled yet.</p>
+          ) : (
+            passkeys.map((pk) => (
+              <div
+                key={pk.id}
+                className="between"
+                style={{ padding: "8px 0", borderBottom: "1px solid var(--border)" }}
+              >
+                <div>
+                  <strong>{pk.label}</strong>{" "}
+                  <span className="badge badge-blue">{algLabel(pk.alg)}</span>
+                  <div className="muted mono">
+                    {pk.id} · added {new Date(pk.createdAt).toLocaleDateString()}
+                    {pk.lastUsedAt ? ` · last used ${new Date(pk.lastUsedAt).toLocaleString()}` : ""}
+                  </div>
+                </div>
+                <button
+                  className="btn btn-sm btn-danger"
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      await ownerRequest("DELETE", `/owner/passkeys/${pk.id}`);
+                      await loadSessionsAndKeys();
+                      onAuthChanged({ ...auth, passkeyCount: Math.max(0, passkeys.length - 1) });
+                      setNotice(`Revoked passkey ${pk.label}.`);
+                    } catch (e) {
+                      setError(String(e));
+                    }
+                  }}
+                >
+                  Revoke
+                </button>
+              </div>
+            ))
+          )}
+          {isPasskeySupported() && (
+            <div className="row" style={{ marginTop: 12 }}>
+              <input
+                className="input"
+                style={{ maxWidth: 260 }}
+                autoComplete="off"
+                data-1p-ignore="true"
+                data-lpignore="true"
+                data-bwignore="true"
+                placeholder="Label (optional, e.g. MacBook Touch ID)"
+                value={passkeyLabel}
+                onChange={(e) => setPasskeyLabel(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={passkeyBusy}
+                onClick={async () => {
+                  setError("");
+                  setNotice("");
+                  setPasskeyBusy(true);
+                  try {
+                    const created = await registerPasskey(passkeyLabel);
+                    setPasskeyLabel("");
+                    await loadSessionsAndKeys();
+                    onAuthChanged({ ...auth, passkeyCount: passkeys.length + 1 });
+                    setNotice(`Enrolled passkey "${created.label}".`);
+                  } catch (e) {
+                    setError(String(e));
+                  } finally {
+                    setPasskeyBusy(false);
+                  }
+                }}
+              >
+                {passkeyBusy ? "Waiting for Authenticator..." : "Add Passkey"}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Active Browser Sessions */}
@@ -712,7 +849,7 @@ export const OwnerPanels: React.FC<OwnerPanelsProps> = ({
             >
               <div>
                 <button className="btn btn-sm" onClick={() => onNavigateNode(p.handle)}>
-                  myu://{p.handle}
+                  {p.handle}
                 </button>{" "}
                 <span className="badge badge-green">{p.tier}</span>
                 {p.circles?.map((c) => (

@@ -249,9 +249,9 @@ export const ViewRenderer: React.FC<ViewRendererProps> = ({
                     <div>
                       <button
                         className="btn btn-sm"
-                        onClick={() => onNavigate(`myu://${lnk.handle}`)}
+                        onClick={() => onNavigate(lnk.handle)}
                       >
-                        myu://{lnk.handle}
+                        {lnk.handle}
                       </button>{" "}
                       <span className={`badge ${lnk.kind === "agent" ? "badge-blue" : "badge-green"}`}>
                         {lnk.kind}

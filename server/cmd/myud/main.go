@@ -71,7 +71,9 @@ func runServe(args []string) {
 			Model:   *llmModel,
 		}
 	}
-	srv.Steward = steward.NewAgent(st, adapter, srv.NotifySubscribers)
+	agent := steward.NewAgent(st, adapter, srv.NotifySubscribers)
+	agent.OnEvent = srv.PublishEvent
+	srv.Steward = agent
 
 	cfg := st.Config()
 	log.Printf("myud listening on http://%s (handle=%s, rootKey=%s...)", *addr, cfg.Handle, cfg.RootKey[:22])

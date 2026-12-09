@@ -1,10 +1,10 @@
 # myu Protocol Wire Specification (v0.1)
 
-This document defines the exact wire-level canonical formats verified by the cross-language golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, Rust Tauri shell, TypeScript frontend, external nodes) MUST pass these vectors identically.
+This document defines the exact wire-level canonical formats verified by the cross-language golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, TypeScript web client, headless CLI/MCP clients, external nodes) MUST pass these vectors identically.
 
-## 1. Handles & Manifest Resolution
+## 1. Handles, Manifest Resolution & Web-Native Links
 
-Two handle forms are valid (normalized to lowercase, trimmed, without `myu://` scheme):
+Two handle forms are valid (normalized to lowercase, trimmed, stripping any leading `myu://` prefix if entered manually):
 
 1. **Standalone domain handle**: `<host>[:<port>]` (e.g., `jack.dev`, `books.cool-ai.net`, `localhost:8080`)
    - Manifest URL: `<scheme>://<host>[:<port>]/.well-known/myu.json`
@@ -13,6 +13,15 @@ Two handle forms are valid (normalized to lowercase, trimmed, without `myu://` s
    - Manifest URL: `<scheme>://<host>[:<port>]/.well-known/myu/<user>.json`
 
 Default `<scheme>` is `https`. Local development handles (`localhost`, `127.0.0.1`, `[::1]`) may use `http` when local-dev mode is explicitly enabled.
+
+### 1.1 Web-Native Deep Links & Invite URLs
+
+Because `myu` clients are standard web applications served by Home Nodes at `/app/` rather than native OS handlers for a custom URI scheme, clickable links, public fallback pages, and invite links MUST use standard HTTPS URLs rather than `myu://` links:
+
+- **Public node & invite URL**: `https://<host>/?invite=<token>` (or `https://<host>/@<user>?invite=<token>` on multi-user hosts)
+- **Home-Node browser deep link**: `https://<home-node>/app/?visit=<normalized-handle>[&invite=<token>]`
+
+A node's public fallback page (`GET /`) SHOULD offer a lightweight "Open in my Home Node" handoff that redirects to `<home-node>/app/?visit=<handle>[&invite=<token>]`.
 
 ## 2. Key Encoding & Root Delegation Signatures
 
@@ -54,6 +63,8 @@ myu-device-v1
   - `steward:draft` — Authorized to invoke `POST /owner/steward/chat` (drafting under `/private/*`, read-only knock summarization, and creating pending approval proposals) and list proposals, without authority to approve proposals.
 
 External nodes MUST verify both the device key's `rootSig` against `rootKey` (including `expiresAt` if non-empty and the `peer:visit` scope) AND the HTTP request's `X-Myu-Signature` against the device's `publicKey`.
+
+Note on key custody: human browser clients (`/app/`) hold zero Ed25519 private keys and instead authenticate to their own Home Node via revocable `HttpOnly` sessions (Passkeys/WebAuthn or bootstrap `ownerToken`), with the Home Node signing outbound peer requests server-side using its registered `node-1` device key. Additional `deviceKeys[]` entries are used primarily for server keys and least-privilege headless agents (`myu-cli`, MCP servers, automation).
 
 ## 3. Canonical HTTP Request Signing
 
@@ -98,3 +109,19 @@ Evaluation order for visitor `V` (with `tier`, `circles[]`, `rootKey`) requestin
 5. If `acl.minTier` is set and `V.tier >= acl.minTier` → **ALLOW**.
 6. If `acl.circles` intersects `V.circles` → **ALLOW**.
 7. Otherwise → **DENY**.
+
+## 5. Peer Node Protocol CORS (Required for Web Clients)
+
+All Peer Node Protocol endpoints—manifests (`GET /.well-known/myu.json`, `GET /.well-known/myu/<user>.json`) and node endpoints (`GET /myu/view`, `GET /myu/view/*`, `GET /myu/docs`, `GET /myu/docs/*`, `GET /myu/assets/*`, `POST /myu/interact`)—MUST support cross-origin browser requests by emitting:
+
+```http
+Access-Control-Allow-Origin: *
+Access-Control-Allow-Methods: GET, POST, OPTIONS
+Access-Control-Allow-Headers: Content-Type, Accept, If-None-Match, X-Myu-Actor, X-Myu-Key-Id, X-Myu-Timestamp, X-Myu-Nonce, X-Myu-Signature
+Access-Control-Expose-Headers: ETag
+```
+
+Rules:
+- Nodes MUST respond to CORS preflight `OPTIONS` requests on Peer Protocol paths with `204 No Content` and the headers above.
+- Because the Peer Node Protocol authenticates strictly via stateless `X-Myu-*` cryptographic headers (never cookies), `Access-Control-Allow-Origin: *` is safe; nodes MUST NOT set `Access-Control-Allow-Credentials: true` on Peer Protocol endpoints.
+- Home-Node Owner API endpoints (`/owner/*`) are private to the node's own origin and MUST NOT emit wildcard CORS headers.

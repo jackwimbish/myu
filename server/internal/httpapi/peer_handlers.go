@@ -304,6 +304,7 @@ func (s *Server) handleInteractKnock(w http.ResponseWriter, r *http.Request, vis
 		Reason:      "knock",
 		Summary:     summary,
 	})
+	s.PublishEvent("knock", summary, visitor.Handle, knock.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":    "pending",
 		"knockId":   knock.ID,
@@ -330,6 +331,7 @@ func (s *Server) handleInteractClaimInvite(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
+	s.PublishEvent("peer_changed", fmt.Sprintf("%s claimed invite (%s)", visitor.Handle, inv.Tier), visitor.Handle, inv.Token)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "connected",
 		"tier":    inv.Tier,
@@ -420,13 +422,15 @@ func (s *Server) handleInteractMessage(w http.ResponseWriter, r *http.Request, v
 			Prefix:   threadPath,
 		})
 	}
+	msgSummary := fmt.Sprintf("Message from %s in %s", visitor.Handle, threadID)
 	_ = s.Store.RecordUpdate(r.Context(), store.UpdateEvent{
 		PeerHandle:  visitor.Handle,
 		PeerRootKey: visitor.RootKey,
 		DocPath:     threadPath,
 		Reason:      "message",
-		Summary:     fmt.Sprintf("Message from %s in %s", visitor.Handle, threadID),
+		Summary:     msgSummary,
 	})
+	s.PublishEvent("message", msgSummary, visitor.Handle, threadID)
 
 	// Notify other subscribed participants (e.g., when owner replies to Bob's thread).
 	s.NotifySubscribers(r.Context(), threadPath, "message")
@@ -494,12 +498,14 @@ func (s *Server) handleInteractPing(w http.ResponseWriter, r *http.Request, visi
 	if reason == "" {
 		reason = "updated"
 	}
+	pingSummary := fmt.Sprintf("Ping (%s) from %s", reason, visitor.Handle)
 	_ = s.Store.RecordUpdate(r.Context(), store.UpdateEvent{
 		PeerHandle:  visitor.Handle,
 		PeerRootKey: visitor.RootKey,
 		DocPath:     req.Prefix,
 		Reason:      reason,
-		Summary:     fmt.Sprintf("Ping (%s) from %s", reason, visitor.Handle),
+		Summary:     pingSummary,
 	})
+	s.PublishEvent("ping", pingSummary, visitor.Handle, req.Prefix)
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "ok"})
 }

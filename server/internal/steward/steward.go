@@ -84,9 +84,16 @@ func (LocalFallbackAdapter) Complete(_ context.Context, _ string, userPrompt str
 // Agent runs on the Home Node with strict separation between auto-allowed reversible private ops
 // and 1-click owner-approved proposals for publishing, trust edits, grants, and live view changes.
 type Agent struct {
-	Store   *store.Store
-	Adapter ModelAdapter
+	Store    *store.Store
+	Adapter  ModelAdapter
 	OnNotify func(ctx context.Context, docPath, reason string)
+	OnEvent  func(eventType, summary, actor, refID string)
+}
+
+func (a *Agent) emit(eventType, summary, refID string) {
+	if a.OnEvent != nil {
+		a.OnEvent(eventType, summary, "steward", refID)
+	}
 }
 
 func NewAgent(st *store.Store, adapter ModelAdapter, onNotify func(ctx context.Context, docPath, reason string)) *Agent {
@@ -171,6 +178,7 @@ func (a *Agent) HandleChat(w http.ResponseWriter, r *http.Request) {
 			writeStewardJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		a.emit("proposal", "Steward proposal: "+prop.Summary, prop.ID)
 		writeStewardJSON(w, http.StatusAccepted, map[string]any{
 			"requiresApproval": true,
 			"proposal":         prop,
@@ -195,6 +203,7 @@ func (a *Agent) HandleChat(w http.ResponseWriter, r *http.Request) {
 			writeStewardJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
+		a.emit("proposal", "Steward proposal: "+prop.Summary, prop.ID)
 		writeStewardJSON(w, http.StatusAccepted, map[string]any{
 			"requiresApproval": true,
 			"proposal":         prop,
@@ -277,6 +286,7 @@ func (a *Agent) HandleDecideProposal(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Decision == "rejected" {
 		_ = a.Store.SetProposalStatus(r.Context(), id, "rejected")
+		a.emit("proposal", "Rejected proposal: "+prop.Summary, id)
 		writeStewardJSON(w, http.StatusOK, map[string]string{"status": "rejected"})
 		return
 	}
@@ -310,6 +320,8 @@ func (a *Agent) HandleDecideProposal(w http.ResponseWriter, r *http.Request) {
 		if a.OnNotify != nil {
 			a.OnNotify(r.Context(), doc.Path, "updated")
 		}
+		a.emit("proposal", "Approved proposal: "+prop.Summary, id)
+		a.emit("doc_changed", "Published "+doc.Path, doc.Path)
 		writeStewardJSON(w, http.StatusOK, map[string]any{"status": "approved", "doc": doc})
 
 	case "create_grant":
@@ -324,6 +336,8 @@ func (a *Agent) HandleDecideProposal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = a.Store.SetProposalStatus(r.Context(), id, "approved")
+		a.emit("proposal", "Approved proposal: "+prop.Summary, id)
+		a.emit("peer_changed", "Granted "+args.Handle+" access to "+args.Path, g.ID)
 		writeStewardJSON(w, http.StatusOK, map[string]any{"status": "approved", "grant": g})
 
 	default:
