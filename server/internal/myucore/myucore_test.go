@@ -124,6 +124,17 @@ type cryptoVectorFile struct {
 		Canonical string `json:"canonical"`
 		HandleSig string `json:"handleSig"`
 	} `json:"handleBinding"`
+	HumanAttestation struct {
+		Claim          string `json:"claim"`
+		SubjectRootKey string `json:"subjectRootKey"`
+		IssuerRootKey  string `json:"issuerRootKey"`
+		IssuerHandle   string `json:"issuerHandle"`
+		Method         string `json:"method"`
+		IssuedAt       string `json:"issuedAt"`
+		ExpiresAt      string `json:"expiresAt"`
+		Canonical      string `json:"canonical"`
+		Sig            string `json:"sig"`
+	} `json:"humanAttestation"`
 	HTTPRequests []struct {
 		Name         string `json:"name"`
 		Method       string `json:"method"`
@@ -236,6 +247,32 @@ func TestCryptoGoldenVectors(t *testing.T) {
 	tampered.Scopes = append([]string{ScopeOwnerAdmin}, sdk.Scopes...)
 	if err := VerifyDeviceCert(vec.RootKey, tampered, checkTime); err == nil {
 		t.Fatalf("expected adding owner:admin scope to invalidate rootSig")
+	}
+
+	// Verify myu-attest-v1 human attestation canonical + signature + tamper/expiry rejection.
+	att := Attestation{
+		Claim:          vec.HumanAttestation.Claim,
+		SubjectRootKey: vec.HumanAttestation.SubjectRootKey,
+		IssuerRootKey:  vec.HumanAttestation.IssuerRootKey,
+		IssuerHandle:   vec.HumanAttestation.IssuerHandle,
+		Method:         vec.HumanAttestation.Method,
+		IssuedAt:       vec.HumanAttestation.IssuedAt,
+		ExpiresAt:      vec.HumanAttestation.ExpiresAt,
+		Sig:            vec.HumanAttestation.Sig,
+	}
+	if got := CanonicalAttestationPayload(att); got != vec.HumanAttestation.Canonical {
+		t.Fatalf("attestation canonical mismatch:\ngot:  %q\nwant: %q", got, vec.HumanAttestation.Canonical)
+	}
+	if err := VerifyAttestation(att, checkTime); err != nil {
+		t.Fatalf("VerifyAttestation: %v", err)
+	}
+	tamperedAtt := att
+	tamperedAtt.Claim = ClaimAgent
+	if err := VerifyAttestation(tamperedAtt, checkTime); err == nil {
+		t.Fatalf("expected tampering attestation claim to fail verification")
+	}
+	if err := VerifyAttestation(att, time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)); err == nil {
+		t.Fatalf("expected expired attestation to fail verification")
 	}
 
 	// Verify HTTP request vectors + replay protection.
@@ -385,6 +422,25 @@ func generateCryptoVectors(outPath string) error {
 	vec.HandleBinding.Endpoint = endpoint
 	vec.HandleBinding.Canonical = handleCanon
 	vec.HandleBinding.HandleSig = handleSig
+
+	att := Attestation{
+		Claim:          ClaimHuman,
+		SubjectRootKey: devKeyStr,
+		IssuerHandle:   handle,
+		Method:         AttestMethodInPerson,
+		IssuedAt:       "2026-12-01T00:00:00Z",
+		ExpiresAt:      "2027-12-01T00:00:00Z",
+	}
+	SignAttestation(rootPriv, &att)
+	vec.HumanAttestation.Claim = att.Claim
+	vec.HumanAttestation.SubjectRootKey = att.SubjectRootKey
+	vec.HumanAttestation.IssuerRootKey = att.IssuerRootKey
+	vec.HumanAttestation.IssuerHandle = att.IssuerHandle
+	vec.HumanAttestation.Method = att.Method
+	vec.HumanAttestation.IssuedAt = att.IssuedAt
+	vec.HumanAttestation.ExpiresAt = att.ExpiresAt
+	vec.HumanAttestation.Canonical = CanonicalAttestationPayload(att)
+	vec.HumanAttestation.Sig = att.Sig
 
 	ts := "1796169600" // 2026-12-02T00:00:00Z
 	reqs := []struct {

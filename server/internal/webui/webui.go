@@ -54,7 +54,8 @@ func NewHandler(srv *httpapi.Server) http.Handler {
 			}
 			return m
 		},
-		"joinStrings": strings.Join,
+		"joinStrings":   strings.Join,
+		"normalizeKind": myucore.NormalizeNodeKind,
 		"formatTime": func(t time.Time) string {
 			if t.IsZero() {
 				return ""
@@ -129,10 +130,15 @@ func (u *UI) registerRoutes() {
 	u.mux.HandleFunc("POST /connections/knocks/resolve", u.csrfGuard(u.requireSession(u.handleResolveKnock)))
 	u.mux.HandleFunc("POST /connections/invites/create", u.csrfGuard(u.requireSession(u.handleCreateInvite)))
 	u.mux.HandleFunc("POST /connections/grants/revoke", u.csrfGuard(u.requireSession(u.handleRevokeGrant)))
+	u.mux.HandleFunc("POST /connections/peers/attest", u.csrfGuard(u.requireSession(u.handleAttestPeer)))
+	u.mux.HandleFunc("POST /connections/attesters/add", u.csrfGuard(u.requireSession(u.handleAddAttester)))
+	u.mux.HandleFunc("POST /connections/attesters/remove", u.csrfGuard(u.requireSession(u.handleRemoveAttester)))
 
 	u.mux.HandleFunc("GET /updates", u.requireSession(u.handleUpdates))
 
 	u.mux.HandleFunc("GET /settings", u.requireSession(u.handleSettings))
+	u.mux.HandleFunc("POST /settings/attestations/self", u.csrfGuard(u.requireSession(u.handleSelfAttest)))
+	u.mux.HandleFunc("POST /settings/attestations/remove", u.csrfGuard(u.requireSession(u.handleRemoveAttestation)))
 	u.mux.HandleFunc("POST /settings/passkeys/revoke", u.csrfGuard(u.requireSession(u.handleRevokePasskey)))
 	u.mux.HandleFunc("POST /settings/sessions/revoke", u.csrfGuard(u.requireSession(u.handleRevokeSession)))
 	u.mux.HandleFunc("POST /settings/devices/enroll", u.csrfGuard(u.requireSession(u.handleEnrollDevice)))
@@ -254,6 +260,7 @@ type PageData struct {
 
 	// Browse tab
 	Manifest               *myucore.Manifest
+	HumanAttestation       store.HumanAttestationSummary
 	View                   *myucore.ViewResponse
 	ViewCtx                ViewRenderContext
 	Identified             bool
@@ -277,17 +284,21 @@ type PageData struct {
 	Revisions      []myucore.Doc
 
 	// Connections tab
-	Peers  []store.PeerRecord
-	Knocks []store.KnockRecord
-	Grants []myucore.ScopedGrant
+	Peers            []store.PeerRecord
+	Knocks           []store.KnockRecord
+	Grants           []myucore.ScopedGrant
+	TrustedAttesters []store.TrustedAttester
 
 	// Updates tab
 	Updates []store.UpdateEvent
 
 	// Settings tab
-	Passkeys   []store.PasskeyRecord
-	Sessions   []store.BrowserSession
-	DeviceKeys []myucore.DeviceKey
+	NodeKind          string
+	SelfAttestedHuman bool
+	Attestations      []myucore.Attestation
+	Passkeys          []store.PasskeyRecord
+	Sessions          []store.BrowserSession
+	DeviceKeys        []myucore.DeviceKey
 }
 
 func (u *UI) basePage(ctx context.Context, sess store.BrowserSession, activeTab, title string) PageData {
@@ -463,6 +474,7 @@ func (u *UI) handleBrowse(w http.ResponseWriter, r *http.Request, sess store.Bro
 			data.VisitError = err.Error()
 		} else {
 			data.Manifest = &manifest
+			data.HumanAttestation = u.srv.Store.EvaluateHumanAttestations(r.Context(), manifest.RootKey, manifest.Attestations, time.Now().UTC())
 			data.View = &view
 			data.Identified = isID
 			data.PageTitle = manifest.Handle
@@ -827,6 +839,7 @@ func (u *UI) populateConnections(ctx context.Context, data *PageData) {
 	data.Peers, _ = u.srv.Store.ListPeers(ctx)
 	data.Knocks, _ = u.srv.Store.ListKnocks(ctx)
 	data.Grants, _ = u.srv.Store.ListGrants(ctx)
+	data.TrustedAttesters, _ = u.srv.Store.ListTrustedAttesters(ctx)
 }
 
 func (u *UI) handleConnections(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
@@ -907,6 +920,77 @@ func (u *UI) handleRevokeGrant(w http.ResponseWriter, r *http.Request, sess stor
 	u.render(w, "layout", data)
 }
 
+func (u *UI) handleAttestPeer(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
+	_ = r.ParseForm()
+	handle := strings.TrimSpace(r.FormValue("handle"))
+	rootKey := strings.TrimSpace(r.FormValue("rootKey"))
+	endpoint := strings.TrimSpace(r.FormValue("endpoint"))
+	data := u.basePage(r.Context(), sess, "connections", "Connections & Trust")
+	_, delivered, err := u.srv.IssueHumanAttestation(r.Context(), handle, rootKey, endpoint, myucore.AttestMethodInPerson, true)
+	if err != nil {
+		data.Error = err.Error()
+	} else if delivered {
+		data.Notice = fmt.Sprintf("Signed in-person human attestation for %s and delivered it to their node.", handle)
+	} else {
+		data.Notice = fmt.Sprintf("Signed in-person human attestation for %s (could not push directly; they can import it manually).", handle)
+	}
+	u.populateConnections(r.Context(), &data)
+	if isHTMX(r) {
+		u.render(w, "connections_body", data)
+		return
+	}
+	u.render(w, "layout", data)
+}
+
+func (u *UI) handleAddAttester(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
+	_ = r.ParseForm()
+	handle := normalizeInputHandle(r.FormValue("handle"))
+	label := strings.TrimSpace(r.FormValue("label"))
+	data := u.basePage(r.Context(), sess, "connections", "Connections & Trust")
+	if handle == "" {
+		data.Error = "attester handle required"
+	} else if m, err := u.srv.Resolver.Resolve(r.Context(), handle); err != nil {
+		data.Error = fmt.Sprintf("resolve %s: %v", handle, err)
+	} else {
+		if label == "" {
+			label = m.DisplayName
+		}
+		if err := u.srv.Store.UpsertTrustedAttester(r.Context(), store.TrustedAttester{
+			RootKey: m.RootKey,
+			Handle:  m.Handle,
+			Label:   label,
+			Claims:  []string{myucore.ClaimHuman},
+		}); err != nil {
+			data.Error = err.Error()
+		} else {
+			data.Notice = fmt.Sprintf("Added %s as a Trusted Attester for human claims.", m.Handle)
+		}
+	}
+	u.populateConnections(r.Context(), &data)
+	if isHTMX(r) {
+		u.render(w, "connections_body", data)
+		return
+	}
+	u.render(w, "layout", data)
+}
+
+func (u *UI) handleRemoveAttester(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
+	_ = r.ParseForm()
+	rk := strings.TrimSpace(r.FormValue("rootKey"))
+	data := u.basePage(r.Context(), sess, "connections", "Connections & Trust")
+	if err := u.srv.Store.DeleteTrustedAttester(r.Context(), rk); err != nil {
+		data.Error = err.Error()
+	} else {
+		data.Notice = "Removed Trusted Attester."
+	}
+	u.populateConnections(r.Context(), &data)
+	if isHTMX(r) {
+		u.render(w, "connections_body", data)
+		return
+	}
+	u.render(w, "layout", data)
+}
+
 // --- Updates ---
 
 func (u *UI) handleUpdates(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
@@ -922,13 +1006,55 @@ func (u *UI) handleUpdates(w http.ResponseWriter, r *http.Request, sess store.Br
 // --- Settings (Passkeys, Sessions & Scoped Keys) ---
 
 func (u *UI) populateSettings(ctx context.Context, data *PageData) {
+	cfg := u.srv.Store.Config()
+	data.NodeKind = myucore.NormalizeNodeKind(cfg.Kind)
+	data.Attestations = cfg.Attestations
+	summary := u.srv.Store.EvaluateHumanAttestations(ctx, cfg.RootKey, cfg.Attestations, time.Now().UTC())
+	data.SelfAttestedHuman = summary.SelfAttested
 	data.Passkeys, _ = u.srv.Store.ListPasskeys(ctx)
 	data.Sessions, _ = u.srv.Store.ListSessions(ctx)
-	data.DeviceKeys = u.srv.Store.Config().DeviceKeys
+	data.DeviceKeys = cfg.DeviceKeys
 }
 
 func (u *UI) handleSettings(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
 	data := u.basePage(r.Context(), sess, "settings", "Passkeys & Keys")
+	u.populateSettings(r.Context(), &data)
+	if isHTMX(r) {
+		u.render(w, "settings_body", data)
+		return
+	}
+	u.render(w, "layout", data)
+}
+
+func (u *UI) handleSelfAttest(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
+	_ = r.ParseForm()
+	enable := r.FormValue("enabled") == "1" || strings.EqualFold(r.FormValue("enabled"), "true")
+	data := u.basePage(r.Context(), sess, "settings", "Passkeys & Keys")
+	if _, err := u.srv.ToggleSelfHumanAttestation(enable); err != nil {
+		data.Error = err.Error()
+	} else if enable {
+		data.Notice = "Published self-signed human attestation on your manifest."
+	} else {
+		data.Notice = "Removed self-signed human attestation."
+	}
+	u.populateSettings(r.Context(), &data)
+	if isHTMX(r) {
+		u.render(w, "settings_body", data)
+		return
+	}
+	u.render(w, "layout", data)
+}
+
+func (u *UI) handleRemoveAttestation(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
+	_ = r.ParseForm()
+	issuer := strings.TrimSpace(r.FormValue("issuerRootKey"))
+	claim := strings.TrimSpace(r.FormValue("claim"))
+	data := u.basePage(r.Context(), sess, "settings", "Passkeys & Keys")
+	if err := u.srv.RemoveAttestation(issuer, claim); err != nil {
+		data.Error = err.Error()
+	} else {
+		data.Notice = "Removed attestation from your manifest."
+	}
 	u.populateSettings(r.Context(), &data)
 	if isHTMX(r) {
 		u.render(w, "settings_body", data)

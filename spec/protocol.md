@@ -66,6 +66,27 @@ External nodes MUST verify both the device key's `rootSig` against `rootKey` (in
 
 Note on key custody: human browser clients (`/app/`) hold zero Ed25519 private keys and instead authenticate to their own Home Node via revocable `HttpOnly` sessions (Passkeys/WebAuthn or bootstrap `ownerToken`), with the Home Node signing outbound peer requests server-side using its registered `node-1` device key. Additional `deviceKeys[]` entries are used primarily for server keys and least-privilege headless agents (`myu-cli`, MCP servers, automation).
 
+### 2.3 Signed Attestations (`myu-attest-v1`)
+
+Node manifests declare `kind`: `"person"` (an individual social actor—human or autonomous agent acting as a person) or `"service"` (a utility, directory, feed, game, or AI-backed service). Legacy `"human"` and `"agent"` values normalize to `"person"` and `"service"`, respectively.
+
+To distinguish human-operated `"person"` nodes from autonomous agents without a central authority, any node's `rootKey` may sign a portable `myu-attest-v1` attestation over a subject `rootKey`:
+
+```
+myu-attest-v1
+<claim>
+<subject-root-key>
+<issuer-root-key>
+<method-or-empty>
+<issued-at-rfc3339>
+<expires-at-rfc3339-or-empty>
+```
+
+- Standard claims: `"human"` (subject is operated by a human being) and `"agent"` (subject is an autonomous agent).
+- Standard methods: `"self"` (self-attestation where `issuerRootKey == subjectRootKey`), `"in-person"`, `"peer-vouch"`, `"attester-service"`.
+- Verifiers MUST check `sig` against `issuerRootKey`, verify `expiresAt` (if non-empty), and evaluate trust subjectively against their own trusted peers and configured **Trusted Attesters** (ordinary `myu` nodes whose `rootKey` the owner trusts for a claim).
+- Public and self-signed attestations may be published in `/.well-known/myu.json` (`attestations[]`); privacy-sensitive peer attestations may alternatively be stored in a permissioned document or attached selectively to `POST /myu/interact` (`type: "knock"`).
+
 ## 3. Canonical HTTP Request Signing
 
 Signed requests carry headers:

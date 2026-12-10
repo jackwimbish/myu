@@ -257,6 +257,8 @@ func (s *Server) handleInteract(w http.ResponseWriter, r *http.Request) {
 		s.handleInteractUnsubscribe(w, r, visitor, req)
 	case "ping":
 		s.handleInteractPing(w, r, visitor, req)
+	case "attest":
+		s.handleInteractAttest(w, r, visitor, req)
 	case "action":
 		if handler, ok := s.Actions[req.Name]; ok {
 			handler(w, r, visitor, req)
@@ -289,7 +291,19 @@ func (s *Server) handleInteractKnock(w http.ResponseWriter, r *http.Request, vis
 		return
 	}
 
-	knock, err := s.Store.CreateKnock(r.Context(), visitor.RootKey, visitor.Handle, visitor.Endpoint, req.Note, vouchedBy)
+	// Collect public attestations from visitor's manifest + any selectively-attached attestations on the knock.
+	var allAtts []myucore.Attestation
+	if m, mErr := s.Resolver.Resolve(r.Context(), visitor.Handle); mErr == nil {
+		allAtts = append(allAtts, m.Attestations...)
+	}
+	allAtts = append(allAtts, req.Attestations...)
+	humanSummary := s.Store.EvaluateHumanAttestations(r.Context(), visitor.RootKey, allAtts, time.Now().UTC())
+	if cfg.KnockPolicy == store.KnockPolicyHumanAttested && len(humanSummary.VerifiedBy) == 0 {
+		writeError(w, http.StatusForbidden, "this node requires a verified human attestation from a trusted peer or attester")
+		return
+	}
+
+	knock, err := s.Store.CreateKnock(r.Context(), visitor.RootKey, visitor.Handle, visitor.Endpoint, req.Note, vouchedBy, humanSummary.VerifiedBy)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to record knock")
 		return
@@ -297,6 +311,9 @@ func (s *Server) handleInteractKnock(w http.ResponseWriter, r *http.Request, vis
 	summary := fmt.Sprintf("Knock from %s", visitor.Handle)
 	if len(vouchedBy) > 0 {
 		summary += fmt.Sprintf(" (Vouched by %s)", strings.Join(vouchedBy, ", "))
+	}
+	if len(humanSummary.VerifiedBy) > 0 {
+		summary += fmt.Sprintf(" [Human attested by %s]", strings.Join(humanSummary.VerifiedBy, ", "))
 	}
 	_ = s.Store.RecordUpdate(r.Context(), store.UpdateEvent{
 		PeerHandle:  visitor.Handle,
@@ -306,9 +323,69 @@ func (s *Server) handleInteractKnock(w http.ResponseWriter, r *http.Request, vis
 	})
 	s.PublishEvent("knock", summary, visitor.Handle, knock.ID)
 	writeJSON(w, http.StatusAccepted, map[string]any{
-		"status":    "pending",
-		"knockId":   knock.ID,
-		"vouchedBy": knock.VouchedBy,
+		"status":          "pending",
+		"knockId":         knock.ID,
+		"vouchedBy":       knock.VouchedBy,
+		"humanAttestedBy": knock.HumanAttestedBy,
+	})
+}
+
+func (s *Server) handleInteractAttest(w http.ResponseWriter, r *http.Request, visitor myucore.Visitor, req myucore.InteractRequest) {
+	if visitor.Anonymous || visitor.RootKey == "" {
+		writeError(w, http.StatusUnauthorized, "signed identity required to deliver attestation")
+		return
+	}
+	if req.Attestation == nil {
+		writeError(w, http.StatusBadRequest, "attestation required")
+		return
+	}
+	att := *req.Attestation
+	cfg := s.Store.Config()
+	if att.SubjectRootKey != cfg.RootKey {
+		writeError(w, http.StatusBadRequest, "attestation subjectRootKey does not match this node")
+		return
+	}
+	if att.IssuerRootKey != visitor.RootKey {
+		writeError(w, http.StatusForbidden, "attestation issuerRootKey must match authenticated caller")
+		return
+	}
+	if att.IssuerHandle == "" {
+		att.IssuerHandle = visitor.Handle
+	}
+	if err := myucore.VerifyAttestation(att, time.Now().UTC()); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid attestation: "+err.Error())
+		return
+	}
+	// Accept direct delivery from connected peers (Known+) or configured Trusted Attesters.
+	rank, _ := myucore.TierRank(visitor.Tier)
+	trustedAttester := false
+	if attesters, err := s.Store.ListTrustedAttesters(r.Context()); err == nil {
+		for _, a := range attesters {
+			if a.RootKey == visitor.RootKey {
+				trustedAttester = true
+				break
+			}
+		}
+	}
+	if !visitor.IsOwner && rank < 1 && !trustedAttester {
+		writeError(w, http.StatusForbidden, "only connected peers or trusted attesters can push attestations directly")
+		return
+	}
+	if err := s.ImportAttestation(att); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	summary := fmt.Sprintf("Received %q attestation from %s", att.Claim, visitor.Handle)
+	_ = s.Store.RecordUpdate(r.Context(), store.UpdateEvent{
+		PeerHandle:  visitor.Handle,
+		PeerRootKey: visitor.RootKey,
+		Reason:      "attestation",
+		Summary:     summary,
+	})
+	s.PublishEvent("peer_changed", summary, visitor.Handle, att.Claim)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "accepted",
+		"attestation": att,
 	})
 }
 
@@ -325,7 +402,7 @@ func (s *Server) handleInteractClaimInvite(w http.ResponseWriter, r *http.Reques
 		RootKey:  visitor.RootKey,
 		Handle:   visitor.Handle,
 		Endpoint: visitor.Endpoint,
-		Kind:     "human",
+		Kind:     myucore.NodeKindPerson,
 	}, time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())

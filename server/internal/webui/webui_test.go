@@ -75,10 +75,10 @@ func TestServerRenderedHTMXWebUI(t *testing.T) {
 		},
 	}
 
-	aliceStore, _ := newNode(t, router, "alice.dev", "Alice")
+	aliceStore, aliceSrv := newNode(t, router, "alice.dev", "Alice")
 	bobStore, _ := newNode(t, router, "bob.dev", "Bob")
 
-	// Seed Alice with a public doc and a friend-only doc, and add Bob as Friend.
+	// Seed Alice with a public doc, a friend-only doc, and a self-signed human attestation; add Bob as Friend.
 	ctx := context.Background()
 	_, _ = aliceStore.PutDoc(ctx, "/posts/public-hello.md", "text/markdown", json.RawMessage(`{}`), "Hello open world", &myucore.ACLRule{MinTier: myucore.TierPublic})
 	_, _ = aliceStore.PutDoc(ctx, "/posts/friends-secret.md", "text/markdown", json.RawMessage(`{}`), "Secret coffee spot", &myucore.ACLRule{MinTier: myucore.TierFriend})
@@ -86,8 +86,12 @@ func TestServerRenderedHTMXWebUI(t *testing.T) {
 		RootKey:  bobStore.Config().RootKey,
 		Handle:   "bob.dev",
 		Endpoint: "https://bob.dev/myu",
+		Kind:     myucore.NodeKindPerson,
 		Tier:     myucore.TierFriend,
 	})
+	if _, err := aliceSrv.ToggleSelfHumanAttestation(true); err != nil {
+		t.Fatalf("alice self attest: %v", err)
+	}
 
 	// 1. Static vendored HTMX & PWA manifest serve cleanly without auth.
 	for _, path := range []string{"/app/static/htmx.min.js", "/app/static/manifest.webmanifest", "/app/static/app.js", "/app/static/style.css"} {
@@ -162,6 +166,9 @@ func TestServerRenderedHTMXWebUI(t *testing.T) {
 	code, idHTML := getAuthed("/app/?visit=alice.dev&identify=1")
 	if code != http.StatusOK || !strings.Contains(idHTML, "Secret coffee spot") || !strings.Contains(idHTML, "Identified (Signed)") {
 		t.Fatalf("identified browse failed (status=%d)", code)
+	}
+	if !strings.Contains(idHTML, "Person") || !strings.Contains(idHTML, "Self-attested human") {
+		t.Fatalf("expected Person + Self-attested human badges in Trusted Chrome")
 	}
 
 	// 5. Invite deep link renders native Claim Invite confirmation modal.

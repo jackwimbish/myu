@@ -18,26 +18,28 @@ type KnockPolicy string
 const (
 	KnockPolicyOpen            KnockPolicy = "open"
 	KnockPolicyVouchedByFriend KnockPolicy = "vouched-by-friend"
+	KnockPolicyHumanAttested   KnockPolicy = "human-attested"
 	KnockPolicyInviteOnly      KnockPolicy = "invite-only"
 )
 
 // NodeConfig holds node identity, keys, and server settings stored inside the portable data dir.
 type NodeConfig struct {
-	Handle             string               `json:"handle"`
-	Kind               string               `json:"kind"` // "human" | "agent"
-	DisplayName        string               `json:"displayName"`
-	Endpoint           string               `json:"endpoint"`
-	CustodyMode        string               `json:"custodyMode"` // "custodial" | "self-sovereign"
-	RootKey            string               `json:"rootKey"`
-	RootSeed           string               `json:"rootSeed,omitempty"` // omitted if offline self-sovereign
-	HandleSig          string               `json:"handleSig"`
-	DeviceKeys         []myucore.DeviceKey  `json:"deviceKeys"`
-	ServerKeyID        string               `json:"serverKeyId"`
-	ServerDeviceSeed   string               `json:"serverDeviceSeed"`
-	OwnerToken         string               `json:"ownerToken"`
-	KnockPolicy        KnockPolicy          `json:"knockPolicy"`
-	Capabilities       []myucore.Capability `json:"capabilities,omitempty"`
-	AllowLocalHTTP     bool                 `json:"allowLocalHTTP,omitempty"`
+	Handle             string                `json:"handle"`
+	Kind               string                `json:"kind"` // "person" | "service"
+	DisplayName        string                `json:"displayName"`
+	Endpoint           string                `json:"endpoint"`
+	CustodyMode        string                `json:"custodyMode"` // "custodial" | "self-sovereign"
+	RootKey            string                `json:"rootKey"`
+	RootSeed           string                `json:"rootSeed,omitempty"` // omitted if offline self-sovereign
+	HandleSig          string                `json:"handleSig"`
+	DeviceKeys         []myucore.DeviceKey   `json:"deviceKeys"`
+	Attestations       []myucore.Attestation `json:"attestations,omitempty"`
+	ServerKeyID        string                `json:"serverKeyId"`
+	ServerDeviceSeed   string                `json:"serverDeviceSeed"`
+	OwnerToken         string                `json:"ownerToken"`
+	KnockPolicy        KnockPolicy           `json:"knockPolicy"`
+	Capabilities       []myucore.Capability  `json:"capabilities,omitempty"`
+	AllowLocalHTTP     bool                  `json:"allowLocalHTTP,omitempty"`
 }
 
 // InitOptions configures first-boot initialization of a Home Node directory.
@@ -62,6 +64,11 @@ func LoadOrInitConfig(dataDir string, opts InitOptions) (*NodeConfig, error) {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			return nil, fmt.Errorf("parse config.json: %w", err)
 		}
+		dirty := false
+		if normKind := myucore.NormalizeNodeKind(cfg.Kind); normKind != cfg.Kind {
+			cfg.Kind = normKind
+			dirty = true
+		}
 		if opts.Endpoint != "" && cfg.Endpoint != opts.Endpoint {
 			cfg.Endpoint = opts.Endpoint
 			if cfg.RootSeed != "" {
@@ -69,6 +76,9 @@ func LoadOrInitConfig(dataDir string, opts InitOptions) (*NodeConfig, error) {
 					cfg.HandleSig = myucore.SignHandleBinding(rootPriv, cfg.Handle, cfg.Endpoint)
 				}
 			}
+			dirty = true
+		}
+		if dirty {
 			_ = SaveConfig(dataDir, &cfg)
 		}
 		return &cfg, nil
@@ -80,9 +90,7 @@ func LoadOrInitConfig(dataDir string, opts InitOptions) (*NodeConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid handle %q: %w", opts.Handle, err)
 	}
-	if opts.Kind == "" {
-		opts.Kind = "human"
-	}
+	opts.Kind = myucore.NormalizeNodeKind(opts.Kind)
 	if opts.DisplayName == "" {
 		opts.DisplayName = parsed.Normalized
 	}
@@ -158,12 +166,13 @@ func (c NodeConfig) Manifest() myucore.Manifest {
 	return myucore.Manifest{
 		MyuVersion:   myucore.ProtocolVersion,
 		Handle:       c.Handle,
-		Kind:         c.Kind,
+		Kind:         myucore.NormalizeNodeKind(c.Kind),
 		DisplayName:  c.DisplayName,
 		RootKey:      c.RootKey,
 		HandleSig:    c.HandleSig,
 		Endpoint:     c.Endpoint,
 		DeviceKeys:   c.DeviceKeys,
+		Attestations: c.Attestations,
 		Capabilities: c.Capabilities,
 	}
 }

@@ -29,6 +29,17 @@
     "canonical": "myu-handle-v1\nalice@myu.social\nhttps://myu.social/users/alice/myu\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
     "handleSig": "ed25519:nKmwcQQwvXGYz9F2oz/qBYYRIir7Fv+0+7SY1xlQD8YDQEqxQN1K+KQd99cuFcAcBZVU8butO2cQzJLfvhnmDw=="
   },
+  "humanAttestation": {
+    "claim": "human",
+    "subjectRootKey": "ed25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=",
+    "issuerRootKey": "ed25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+    "issuerHandle": "alice@myu.social",
+    "method": "in-person",
+    "issuedAt": "2026-12-01T00:00:00Z",
+    "expiresAt": "2027-12-01T00:00:00Z",
+    "canonical": "myu-attest-v1\nhuman\ned25519:2inpWwLgD/oVZFd1+x0roiKhlDOV7qBrlOLAV7e+adA=\ned25519:ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=\nin-person\n2026-12-01T00:00:00Z\n2027-12-01T00:00:00Z",
+    "sig": "ed25519:Yp2dvxtBjRbYU7IlJnW0S6fLFkcs0GdIqyDWlT8GMaeE1mdepvhRtxlRqpAz5or9KXDfc9Ud32+k97nnqrthDw=="
+  },
   "httpRequests": [
     {
       "name": "signed GET with unsorted query params",

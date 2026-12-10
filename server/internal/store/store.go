@@ -53,16 +53,32 @@ type InviteRecord struct {
 	CreatedAt time.Time    `json:"createdAt"`
 }
 
-// KnockRecord stores an incoming intro request with visible mutual-vouch badges.
+// KnockRecord stores an incoming intro request with visible mutual-vouch and human-attestation badges.
 type KnockRecord struct {
-	ID        string    `json:"id"`
+	ID              string    `json:"id"`
+	RootKey         string    `json:"rootKey"`
+	Handle          string    `json:"handle"`
+	Endpoint        string    `json:"endpoint,omitempty"`
+	Note            string    `json:"note"`
+	VouchedBy       []string  `json:"vouchedBy,omitempty"`
+	HumanAttestedBy []string  `json:"humanAttestedBy,omitempty"`
+	Status          string    `json:"status"` // pending | approved | ignored
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
+// TrustedAttester is a peer or service node whose rootKey this Home Node trusts to attest claims (e.g. "human").
+type TrustedAttester struct {
 	RootKey   string    `json:"rootKey"`
 	Handle    string    `json:"handle"`
-	Endpoint  string    `json:"endpoint,omitempty"`
-	Note      string    `json:"note"`
-	VouchedBy []string  `json:"vouchedBy,omitempty"`
-	Status    string    `json:"status"` // pending | approved | ignored
+	Label     string    `json:"label,omitempty"`
+	Claims    []string  `json:"claims,omitempty"` // default ["human"]
 	CreatedAt time.Time `json:"createdAt"`
+}
+
+// HumanAttestationSummary is the subjective evaluation of a subject node's "human" attestations.
+type HumanAttestationSummary struct {
+	SelfAttested bool     `json:"selfAttested"`
+	VerifiedBy   []string `json:"verifiedBy,omitempty"`
 }
 
 // SubscriptionRecord tracks a peer opted into targeted update pings for a path prefix.
@@ -247,6 +263,7 @@ CREATE TABLE IF NOT EXISTS knocks (
   endpoint TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL,
   vouched_by_json TEXT NOT NULL DEFAULT '[]',
+  human_attested_by_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL
 );
@@ -305,9 +322,21 @@ CREATE TABLE IF NOT EXISTS passkeys (
   created_at TEXT NOT NULL,
   last_used_at TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS trusted_attesters (
+  root_key TEXT PRIMARY KEY,
+  handle TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  claims_json TEXT NOT NULL DEFAULT '["human"]',
+  created_at TEXT NOT NULL
+);
 `
-	_, err := s.db.Exec(schema)
-	return err
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	// Idempotent column migration for existing SQLite databases created before human attestations.
+	_, _ = s.db.Exec(`ALTER TABLE knocks ADD COLUMN human_attested_by_json TEXT NOT NULL DEFAULT '[]'`)
+	return nil
 }
 
 func (s *Store) nextSyncSeqTx(ctx context.Context, tx *sql.Tx) (int64, error) {
@@ -952,8 +981,8 @@ ON CONFLICT(root_key) DO UPDATE SET
 	return rec, nil
 }
 
-// CreateKnock records an incoming knock enriched with visible mutual-vouch badges.
-func (s *Store) CreateKnock(ctx context.Context, rootKey, handle, endpoint, note string, vouchedBy []string) (KnockRecord, error) {
+// CreateKnock records an incoming knock enriched with visible mutual-vouch and human-attestation badges.
+func (s *Store) CreateKnock(ctx context.Context, rootKey, handle, endpoint, note string, vouchedBy, humanAttestedBy []string) (KnockRecord, error) {
 	id, err := myucore.RandomToken(12)
 	if err != nil {
 		return KnockRecord{}, err
@@ -962,27 +991,32 @@ func (s *Store) CreateKnock(ctx context.Context, rootKey, handle, endpoint, note
 	if vouchedBy == nil {
 		vouchedBytes = []byte("[]")
 	}
+	attestedBytes, _ := json.Marshal(humanAttestedBy)
+	if humanAttestedBy == nil {
+		attestedBytes = []byte("[]")
+	}
 	now := time.Now().UTC()
 	rec := KnockRecord{
-		ID:        "knk_" + id,
-		RootKey:   rootKey,
-		Handle:    strings.ToLower(handle),
-		Endpoint:  endpoint,
-		Note:      note,
-		VouchedBy: vouchedBy,
-		Status:    "pending",
-		CreatedAt: now,
+		ID:              "knk_" + id,
+		RootKey:         rootKey,
+		Handle:          strings.ToLower(handle),
+		Endpoint:        endpoint,
+		Note:            note,
+		VouchedBy:       vouchedBy,
+		HumanAttestedBy: humanAttestedBy,
+		Status:          "pending",
+		CreatedAt:       now,
 	}
 	_, err = s.db.ExecContext(ctx, `
-INSERT INTO knocks (id, root_key, handle, endpoint, note, vouched_by_json, status, created_at)
-VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`, rec.ID, rec.RootKey, rec.Handle, rec.Endpoint, rec.Note, string(vouchedBytes), now.Format(time.RFC3339Nano))
+INSERT INTO knocks (id, root_key, handle, endpoint, note, vouched_by_json, human_attested_by_json, status, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`, rec.ID, rec.RootKey, rec.Handle, rec.Endpoint, rec.Note, string(vouchedBytes), string(attestedBytes), now.Format(time.RFC3339Nano))
 	return rec, err
 }
 
 // ListKnocks returns incoming knocks ordered newest first.
 func (s *Store) ListKnocks(ctx context.Context) ([]KnockRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, root_key, handle, endpoint, note, vouched_by_json, status, created_at
+SELECT id, root_key, handle, endpoint, note, vouched_by_json, human_attested_by_json, status, created_at
 FROM knocks ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
@@ -991,11 +1025,12 @@ FROM knocks ORDER BY created_at DESC`)
 	out := []KnockRecord{}
 	for rows.Next() {
 		var k KnockRecord
-		var vouchedStr, tsStr string
-		if err := rows.Scan(&k.ID, &k.RootKey, &k.Handle, &k.Endpoint, &k.Note, &vouchedStr, &k.Status, &tsStr); err != nil {
+		var vouchedStr, attestedStr, tsStr string
+		if err := rows.Scan(&k.ID, &k.RootKey, &k.Handle, &k.Endpoint, &k.Note, &vouchedStr, &attestedStr, &k.Status, &tsStr); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(vouchedStr), &k.VouchedBy)
+		_ = json.Unmarshal([]byte(attestedStr), &k.HumanAttestedBy)
 		k.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
 		out = append(out, k)
 	}
@@ -1005,14 +1040,15 @@ FROM knocks ORDER BY created_at DESC`)
 // ResolveKnock approves (promoting the peer) or ignores a pending knock.
 func (s *Store) ResolveKnock(ctx context.Context, id, status string, tier myucore.Tier, circles []string) (KnockRecord, error) {
 	var k KnockRecord
-	var vouchedStr, tsStr string
+	var vouchedStr, attestedStr, tsStr string
 	err := s.db.QueryRowContext(ctx, `
-SELECT id, root_key, handle, endpoint, note, vouched_by_json, status, created_at FROM knocks WHERE id = ?`, id).
-		Scan(&k.ID, &k.RootKey, &k.Handle, &k.Endpoint, &k.Note, &vouchedStr, &k.Status, &tsStr)
+SELECT id, root_key, handle, endpoint, note, vouched_by_json, human_attested_by_json, status, created_at FROM knocks WHERE id = ?`, id).
+		Scan(&k.ID, &k.RootKey, &k.Handle, &k.Endpoint, &k.Note, &vouchedStr, &attestedStr, &k.Status, &tsStr)
 	if err != nil {
 		return KnockRecord{}, err
 	}
 	_ = json.Unmarshal([]byte(vouchedStr), &k.VouchedBy)
+	_ = json.Unmarshal([]byte(attestedStr), &k.HumanAttestedBy)
 	k.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
 
 	if _, err := s.db.ExecContext(ctx, `UPDATE knocks SET status = ? WHERE id = ?`, status, id); err != nil {
@@ -1028,7 +1064,7 @@ SELECT id, root_key, handle, endpoint, note, vouched_by_json, status, created_at
 			RootKey:  k.RootKey,
 			Handle:   k.Handle,
 			Endpoint: k.Endpoint,
-			Kind:     "human",
+			Kind:     myucore.NodeKindPerson,
 			Tier:     tier,
 			Circles:  circles,
 		}); err != nil {
@@ -1459,4 +1495,123 @@ func (s *Store) DeletePasskey(ctx context.Context, id string) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// UpsertTrustedAttester adds or updates a node trusted by this Home Node to sign attestations.
+func (s *Store) UpsertTrustedAttester(ctx context.Context, att TrustedAttester) error {
+	if strings.TrimSpace(att.RootKey) == "" || strings.TrimSpace(att.Handle) == "" {
+		return errors.New("attester rootKey and handle required")
+	}
+	if len(att.Claims) == 0 {
+		att.Claims = []string{myucore.ClaimHuman}
+	}
+	claimsBytes, _ := json.Marshal(att.Claims)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO trusted_attesters (root_key, handle, label, claims_json, created_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(root_key) DO UPDATE SET
+  handle = excluded.handle,
+  label = excluded.label,
+  claims_json = excluded.claims_json`,
+		strings.TrimSpace(att.RootKey), strings.ToLower(strings.TrimSpace(att.Handle)), strings.TrimSpace(att.Label), string(claimsBytes), now)
+	return err
+}
+
+// ListTrustedAttesters returns all configured Trusted Attester nodes.
+func (s *Store) ListTrustedAttesters(ctx context.Context) ([]TrustedAttester, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT root_key, handle, label, claims_json, created_at FROM trusted_attesters ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TrustedAttester{}
+	for rows.Next() {
+		var rec TrustedAttester
+		var claimsStr, tsStr string
+		if err := rows.Scan(&rec.RootKey, &rec.Handle, &rec.Label, &claimsStr, &tsStr); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(claimsStr), &rec.Claims)
+		rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// DeleteTrustedAttester removes a Trusted Attester by rootKey.
+func (s *Store) DeleteTrustedAttester(ctx context.Context, rootKey string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM trusted_attesters WHERE root_key = ?`, rootKey)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// EvaluateHumanAttestations cryptographically verifies every claim="human" attestation for subjectRootKey
+// and reports whether it is self-attested and which trusted peers (Friend+) or Trusted Attesters corroborate it.
+func (s *Store) EvaluateHumanAttestations(ctx context.Context, subjectRootKey string, atts []myucore.Attestation, now time.Time) HumanAttestationSummary {
+	var summary HumanAttestationSummary
+	if subjectRootKey == "" || len(atts) == 0 {
+		return summary
+	}
+
+	// Build issuer lookup map of trusted peers (Friend/Close), configured Trusted Attesters, and self.
+	cfg := s.Config()
+	trustedIssuers := map[string]string{
+		cfg.RootKey: cfg.Handle + " (you)",
+	}
+	if peers, err := s.ListPeers(ctx); err == nil {
+		for _, p := range peers {
+			if rank, ok := myucore.TierRank(p.Tier); ok && rank >= 2 {
+				trustedIssuers[p.RootKey] = p.Handle
+			}
+		}
+	}
+	if attesters, err := s.ListTrustedAttesters(ctx); err == nil {
+		for _, a := range attesters {
+			allowsHuman := len(a.Claims) == 0
+			for _, c := range a.Claims {
+				if strings.EqualFold(c, myucore.ClaimHuman) {
+					allowsHuman = true
+					break
+				}
+			}
+			if allowsHuman {
+				lbl := a.Label
+				if lbl == "" {
+					lbl = a.Handle
+				}
+				trustedIssuers[a.RootKey] = lbl
+			}
+		}
+	}
+
+	seen := map[string]struct{}{}
+	for _, att := range atts {
+		if !strings.EqualFold(att.Claim, myucore.ClaimHuman) {
+			continue
+		}
+		if att.SubjectRootKey != subjectRootKey {
+			continue
+		}
+		if err := myucore.VerifyAttestation(att, now); err != nil {
+			continue
+		}
+		if att.IssuerRootKey == subjectRootKey {
+			summary.SelfAttested = true
+			continue
+		}
+		if label, ok := trustedIssuers[att.IssuerRootKey]; ok {
+			if _, dup := seen[att.IssuerRootKey]; !dup {
+				seen[att.IssuerRootKey] = struct{}{}
+				summary.VerifiedBy = append(summary.VerifiedBy, label)
+			}
+		}
+	}
+	return summary
 }

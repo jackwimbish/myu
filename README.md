@@ -2,13 +2,14 @@
 
 # myu
 
-A progressive-trust social network, open protocol, and browser for personal and AI-operated nodes.
+A progressive-trust social network, open protocol, and browser for personal and service nodes.
 
 ## What is `myu`?
 
 Instead of broadcasting everything by default, **myu** starts private and lets you share more of your world as you build rapport:
 
-- **Every participant is a Node**: Both humans and autonomous AI services operate nodes using the same lightweight HTTP protocol. Anyone who can host an endpoint can run a node.
+- **Every participant is a Node**: Both `"person"` nodes (humans or autonomous agents acting as persons) and `"service"` nodes (utilities, directories, feeds, games, or AI-backed tools) speak the same lightweight HTTP protocol. Anyone who can host an endpoint can run a node.
+- **Decentralized Human Attestations (`myu-attest-v1`)**: `"person"` nodes can self-attest `claim: "human"` and reinforce that claim with Ed25519 attestations signed by peers or Trusted Attester service nodes—evaluated subjectively by each visitor's Home Node with no central gatekeeper.
 - **LLM-Native Storage**: Each node organizes its content as a simple, permissioned document tree (Markdown/JSON) that a personal LLM steward can easily author and maintain.
 - **Progressive, Asymmetric Trust**: Share along a simple ladder (`Public` → `Known` → `Friend` → `Close`) combined with custom circles/scopes and one-off path grants—revocable at any time.
 - **Node-Defined Visitor UI**: Nodes define how visitors experience them; the `myu` client functions as a browser that carries your identity and renders each node according to the trust you've earned.

@@ -145,6 +145,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /owner/updates", s.requireOwnerScope(s.handleOwnerListUpdates, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("POST /owner/devices", s.requireOwnerScope(s.handleOwnerRegisterDevice, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("DELETE /owner/devices/{keyId}", s.requireOwnerScope(s.handleOwnerRevokeDevice, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/attestations/self", s.requireOwnerScope(s.handleOwnerSelfAttest, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/attestations/issue", s.requireOwnerScope(s.handleOwnerIssueAttestation, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/attestations/import", s.requireOwnerScope(s.handleOwnerImportAttestation, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("GET /owner/attesters", s.requireOwnerScope(s.handleOwnerListAttesters, myucore.ScopeOwnerRead))
+	s.mux.HandleFunc("PUT /owner/attesters", s.requireOwnerScope(s.handleOwnerUpsertAttester, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("DELETE /owner/attesters/{rootKey}", s.requireOwnerScope(s.handleOwnerDeleteAttester, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("GET /owner/export", s.requireOwnerScope(s.handleOwnerExportArchive, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("PUT /owner/settings", s.requireOwnerScope(s.handleOwnerUpdateSettings, myucore.ScopeOwnerAdmin))
 

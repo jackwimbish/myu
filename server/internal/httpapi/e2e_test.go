@@ -141,7 +141,7 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 	_, _ = aliceStore.PutDoc(ctx, "/posts/secret-coffee.md", "text/markdown", nil, "Friends-only Austin coffee spots.", &myucore.ACLRule{MinTier: myucore.TierFriend})
 	_, _ = aliceStore.PutDoc(ctx, "/lists/reading-list.md", "text/markdown", nil, "- Dune\n- Neuromancer", &myucore.ACLRule{MinTier: myucore.TierFriend})
 	linksJSON, _ := json.Marshal([]myucore.LinkEntry{
-		{Handle: "books.cool-ai.net", Kind: "agent", Note: "Great book AI", MinTier: myucore.TierPublic},
+		{Handle: "books.cool-ai.net", Kind: myucore.NodeKindService, Note: "Great book curator", MinTier: myucore.TierPublic},
 		{Handle: "charlie.dev", Kind: "human", Note: "Close friend", MinTier: myucore.TierFriend},
 	})
 	_, _ = aliceStore.PutDoc(ctx, "/links.json", "application/json", nil, string(linksJSON), &myucore.ACLRule{MinTier: myucore.TierPublic})
@@ -887,6 +887,90 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 		case <-done:
 		case <-time.After(2 * time.Second):
 			t.Fatal("SSE handler did not exit cleanly after context cancel")
+		}
+	})
+
+	// 13. Node Roles ("person" | "service") & Decentralized Human Attestations (myu-attest-v1).
+	t.Run("PersonServiceAndHumanAttestations", func(t *testing.T) {
+		// Verify manifests advertise "person" vs "service".
+		if aliceStore.Config().Manifest().Kind != myucore.NodeKindPerson {
+			t.Fatalf("expected Alice kind=person, got %q", aliceStore.Config().Manifest().Kind)
+		}
+		bmResp, _ := client.Get("https://books.cool-ai.net/.well-known/myu.json")
+		var bm myucore.Manifest
+		_ = json.NewDecoder(bmResp.Body).Decode(&bm)
+		bmResp.Body.Close()
+		if bm.Kind != myucore.NodeKindService {
+			t.Fatalf("expected Book Curator kind=service, got %q", bm.Kind)
+		}
+
+		// Bob self-attests as human on his manifest.
+		saResp := doOwner(t, client, bobStore, http.MethodPost, "https://bob.dev/owner/attestations/self", []byte(`{"enabled":true}`))
+		saResp.Body.Close()
+		if saResp.StatusCode != http.StatusOK {
+			t.Fatalf("self attest status %d", saResp.StatusCode)
+		}
+
+		// Eve configures knockPolicy="human-attested" and trusts Alice as a Trusted Attester.
+		setResp := doOwner(t, client, eveStore, http.MethodPut, "https://eve.dev/owner/settings", []byte(`{"knockPolicy":"human-attested"}`))
+		setResp.Body.Close()
+		if setResp.StatusCode != http.StatusOK {
+			t.Fatalf("eve settings status %d", setResp.StatusCode)
+		}
+		attesterResp := doOwner(t, client, eveStore, http.MethodPut, "https://eve.dev/owner/attesters", []byte(`{"handle":"alice.dev","label":"Alice Attester"}`))
+		attesterResp.Body.Close()
+		if attesterResp.StatusCode != http.StatusOK {
+			t.Fatalf("eve add attester status %d", attesterResp.StatusCode)
+		}
+
+		// Bob's self-attested-only knock to Eve is rejected under "human-attested" policy (403).
+		k1 := doSigned(t, client, bobStore, http.MethodPost, "https://eve.dev/myu/interact", []byte(`{"type":"knock","note":"Self-attested only"}`), nil)
+		k1.Body.Close()
+		if k1.StatusCode != http.StatusForbidden {
+			t.Fatalf("expected uncorroborated knock rejected with 403, got %d", k1.StatusCode)
+		}
+
+		// Alice issues an in-person human attestation for Bob and pushes it to Bob's node!
+		// First ensure Bob trusts Alice as a peer so Bob accepts direct attestation push.
+		_ = bobStore.UpsertPeer(ctx, store.PeerRecord{
+			RootKey:  aliceStore.Config().RootKey,
+			Handle:   "alice.dev",
+			Endpoint: "https://alice.dev/myu",
+			Kind:     myucore.NodeKindPerson,
+			Tier:     myucore.TierFriend,
+		})
+		issBody, _ := json.Marshal(map[string]any{
+			"handle":   "bob.dev",
+			"rootKey":  bobStore.Config().RootKey,
+			"endpoint": "https://bob.dev/myu",
+			"method":   "in-person",
+			"deliver":  true,
+		})
+		issResp := doOwner(t, client, aliceStore, http.MethodPost, "https://alice.dev/owner/attestations/issue", issBody)
+		var issOut struct {
+			Delivered   bool                `json:"delivered"`
+			Attestation myucore.Attestation `json:"attestation"`
+		}
+		_ = json.NewDecoder(issResp.Body).Decode(&issOut)
+		issResp.Body.Close()
+		if issResp.StatusCode != http.StatusCreated || !issOut.Delivered {
+			t.Fatalf("expected Alice attestation created & delivered, status=%d delivered=%v", issResp.StatusCode, issOut.Delivered)
+		}
+
+		// Bob now knocks on Eve (also attaching the attestation selectively so cached manifests don't delay verification!).
+		knockPayload, _ := json.Marshal(myucore.InteractRequest{
+			Type:         "knock",
+			Note:         "Met Alice in person!",
+			Attestations: []myucore.Attestation{issOut.Attestation},
+		})
+		k2 := doSigned(t, client, bobStore, http.MethodPost, "https://eve.dev/myu/interact", knockPayload, nil)
+		var k2Out struct {
+			HumanAttestedBy []string `json:"humanAttestedBy"`
+		}
+		_ = json.NewDecoder(k2.Body).Decode(&k2Out)
+		k2.Body.Close()
+		if k2.StatusCode != http.StatusAccepted || len(k2Out.HumanAttestedBy) != 1 || k2Out.HumanAttestedBy[0] != "Alice Attester" {
+			t.Fatalf("expected corroborated knock accepted with Alice Attester badge, status=%d badges=%v", k2.StatusCode, k2Out.HumanAttestedBy)
 		}
 	})
 }

@@ -99,7 +99,7 @@ func newServiceWithKeys(handle, endpoint string, rootPriv, devPriv ed25519.Priva
 	m := myucore.Manifest{
 		MyuVersion:  myucore.ProtocolVersion,
 		Handle:      handle,
-		Kind:        "agent",
+		Kind:        myucore.NodeKindService,
 		DisplayName: "Book Curator AI",
 		RootKey:     myucore.EncodePublicKey(rootPub),
 		HandleSig:   myucore.SignHandleBinding(rootPriv, handle, endpoint),

@@ -526,7 +526,7 @@ func (s *Server) handleOwnerUpdateSettings(w http.ResponseWriter, r *http.Reques
 		}
 		if req.KnockPolicy != "" {
 			switch req.KnockPolicy {
-			case store.KnockPolicyOpen, store.KnockPolicyVouchedByFriend, store.KnockPolicyInviteOnly:
+			case store.KnockPolicyOpen, store.KnockPolicyVouchedByFriend, store.KnockPolicyHumanAttested, store.KnockPolicyInviteOnly:
 				cfg.KnockPolicy = req.KnockPolicy
 			default:
 				return fmt.Errorf("invalid knockPolicy %q", req.KnockPolicy)

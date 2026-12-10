@@ -3,9 +3,17 @@
   {{if .Manifest}}
     <div class="trusted-chrome-left">
       <span class="mono" style="font-weight: 700;">{{.Manifest.Handle}}</span>
-      <span class="badge {{if eq .Manifest.Kind "agent"}}badge-blue{{else}}badge-green{{end}}">
-        {{if eq .Manifest.Kind "agent"}}AI Service{{else}}Human Node{{end}}
+      {{$normKind := normalizeKind .Manifest.Kind}}
+      <span class="badge {{if eq $normKind "service"}}badge-blue{{else}}badge-green{{end}}">
+        {{if eq $normKind "service"}}Service{{else}}Person{{end}}
       </span>
+      {{if .HumanAttestation.VerifiedBy}}
+        <span class="badge badge-green">
+          Verified human (by {{joinStrings .HumanAttestation.VerifiedBy ", "}})
+        </span>
+      {{else if .HumanAttestation.SelfAttested}}
+        <span class="badge badge-amber">Self-attested human</span>
+      {{end}}
       <span class="badge {{if .Identified}}badge-green{{else}}badge-muted{{end}}">
         {{if .Identified}}Identified (Signed){{else}}Anonymous (IP-Private Proxy){{end}}
       </span>
@@ -156,7 +164,8 @@
             <div class="between">
               <div>
                 <a class="btn btn-sm" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
-                <span class="badge {{if eq .Kind "agent"}}badge-blue{{else}}badge-green{{end}}" style="margin-left: 4px;">{{.Kind}}</span>
+                {{$lk := normalizeKind .Kind}}
+                <span class="badge {{if eq $lk "service"}}badge-blue{{else}}badge-green{{end}}" style="margin-left: 4px;">{{$lk}}</span>
                 {{if .Note}}<span class="muted" style="margin-left: 8px;">{{.Note}}</span>{{end}}
               </div>
             </div>

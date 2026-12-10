@@ -126,6 +126,69 @@ func VerifyHandleBinding(m Manifest) error {
 	return nil
 }
 
+// CanonicalAttestationPayload builds the canonical string signed by issuerRootKey for myu-attest-v1.
+func CanonicalAttestationPayload(att Attestation) string {
+	return strings.Join([]string{
+		"myu-attest-v1",
+		strings.ToLower(strings.TrimSpace(att.Claim)),
+		strings.TrimSpace(att.SubjectRootKey),
+		strings.TrimSpace(att.IssuerRootKey),
+		strings.ToLower(strings.TrimSpace(att.Method)),
+		strings.TrimSpace(att.IssuedAt),
+		strings.TrimSpace(att.ExpiresAt),
+	}, "\n")
+}
+
+// SignAttestation signs a myu-attest-v1 claim using issuerPriv, populating IssuerRootKey and Sig.
+func SignAttestation(issuerPriv ed25519.PrivateKey, att *Attestation) {
+	att.Claim = strings.ToLower(strings.TrimSpace(att.Claim))
+	att.Method = strings.ToLower(strings.TrimSpace(att.Method))
+	att.IssuerRootKey = EncodePublicKey(issuerPriv.Public().(ed25519.PublicKey))
+	if att.IssuedAt == "" {
+		att.IssuedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	msg := CanonicalAttestationPayload(*att)
+	att.Sig = EncodeSignature(ed25519.Sign(issuerPriv, []byte(msg)))
+}
+
+// VerifyAttestation cryptographically verifies a myu-attest-v1 signature and optional expiry.
+func VerifyAttestation(att Attestation, now time.Time) error {
+	if strings.TrimSpace(att.Claim) == "" {
+		return errors.New("attestation missing claim")
+	}
+	if _, err := DecodePublicKey(att.SubjectRootKey); err != nil {
+		return fmt.Errorf("subjectRootKey: %w", err)
+	}
+	issuerPub, err := DecodePublicKey(att.IssuerRootKey)
+	if err != nil {
+		return fmt.Errorf("issuerRootKey: %w", err)
+	}
+	sig, err := DecodeSignature(att.Sig)
+	if err != nil {
+		return fmt.Errorf("sig: %w", err)
+	}
+	if att.IssuedAt == "" {
+		return errors.New("attestation missing issuedAt")
+	}
+	if _, err := time.Parse(time.RFC3339, att.IssuedAt); err != nil {
+		return fmt.Errorf("invalid issuedAt: %w", err)
+	}
+	if att.ExpiresAt != "" {
+		exp, err := time.Parse(time.RFC3339, att.ExpiresAt)
+		if err != nil {
+			return fmt.Errorf("invalid expiresAt: %w", err)
+		}
+		if now.After(exp) {
+			return errors.New("attestation expired")
+		}
+	}
+	msg := CanonicalAttestationPayload(att)
+	if !ed25519.Verify(issuerPub, []byte(msg), sig) {
+		return errors.New("invalid attestation signature")
+	}
+	return nil
+}
+
 // NormalizeScopes trims, lowercases, deduplicates, and sorts device scopes deterministically.
 func NormalizeScopes(scopes []string) []string {
 	if len(scopes) == 0 {

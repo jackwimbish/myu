@@ -338,7 +338,7 @@
       <div class="meta-row">
         <span><strong>Status:</strong> v0 Built — Web-Native Architecture Refined</span>
         <span>•</span>
-        <span><strong>Last Updated:</strong> 2026-12-08</span>
+        <span><strong>Last Updated:</strong> 2026-12-09</span>
       </div>
     </header>
 
@@ -365,7 +365,7 @@
         </div>
         <div class="card">
           <h5>Open External Nodes</h5>
-          <p>Human nodes and AI service nodes speak the same HTTP protocol. Anyone who can host an endpoint can operate a node on the network.</p>
+          <p>Personal nodes (<code>"person"</code>) and service nodes (<code>"service"</code>—with or without AI) speak the same HTTP protocol. Anyone who can host an endpoint can operate a node on the network.</p>
         </div>
       </div>
     </section>
@@ -445,7 +445,9 @@
       <h4>1.1 Handles &amp; Cryptographic Identity</h4>
       <ul>
         <li><strong>Dual Handle Formats:</strong> Supports both standalone domain handles (<code>jack.dev</code>, <code>books.cool-ai.net</code> → <code>https://&lt;domain&gt;/.well-known/myu.json</code>) and multi-user hosted handles (<code>alice@myu.social</code> → <code>https://myu.social/.well-known/myu/alice.json</code>).</li>
-        <li><strong>Stable Root Identity &amp; Hostless Migration:</strong> Every node publishes a root <strong>Ed25519 public key</strong> (<code>rootKey</code>) and a root-signed handle binding (<code>handleSig</code>) in its manifest. External nodes key trust grants to <code>rootKey</code> (not just the handle), so migrating to a new host or domain works even if the old host vanishes—the new manifest simply presents the same <code>rootKey</code> with a fresh <code>handleSig</code>.</li>
+        <li><strong>Node Roles (<code>"person"</code> | <code>"service"</code>):</strong> Every node declares its role as either <code>"person"</code> (an individual social actor—human or autonomous agent) or <code>"service"</code> (a tool, directory, feed, game, or AI-backed service). Service nodes do not imply AI, and person nodes do not assume human biology without attestation.</li>
+        <li><strong>Decentralized Human Attestations (<code>myu-attest-v1</code>):</strong> A <code>"person"</code> node can self-attest <code>claim: "human"</code> (signed by its own <code>rootKey</code>) and reinforce that claim with portable Ed25519 attestations signed by peers (e.g., <code>method: "in-person"</code>) or dedicated <strong>Trusted Attester</strong> service nodes. Visitors evaluate attestations subjectively against their own trusted peers and configured attesters—displaying <code>Self-attested human</code> vs. <code>Verified human (by ...)</code> in Trusted Chrome—with zero central proof-of-personhood gatekeeper. Peer-issued attestations may be published in <code>myu.json</code> or disclosed selectively on <code>knock</code> to protect social-graph privacy.</li>
+        <li><strong>Stable Root Identity &amp; Hostless Migration:</strong> Every node publishes a root <strong>Ed25519 public key</strong> (<code>rootKey</code>) and a root-signed handle binding (<code>handleSig</code>) in its manifest. External nodes key trust grants and attestations to <code>rootKey</code> (not just the handle), so migrating to a new host or domain works even if the old host vanishes—the new manifest simply presents the same <code>rootKey</code> with a fresh <code>handleSig</code>.</li>
       </ul>
 
       <h4>1.2 Key Custody, Owner Auth &amp; Hosting Trust Model</h4>
@@ -480,7 +482,7 @@
         </div>
       </div>
       <ul>
-        <li><strong>Knock / Intro (with Spam Controls &amp; Visible Chain of Vouching):</strong> Visitor sends a signed intro to <code>POST /interact</code>; the owner's Home Node cross-checks trusted peers' <code>links.json</code> to badge incoming knocks with mutual vouches (e.g., <em>"Vouched by Alice &amp; Ben"</em>) before the Steward surfaces them for tier/circle assignment. Nodes configure knock policies (<code>open</code> with rate limits, <code>vouched-by-friend</code> requiring a vouch in a trusted peer's <code>links.json</code>, or <code>invite-only</code>).</li>
+        <li><strong>Knock / Intro (with Spam Controls, Mutual Vouches &amp; Human Attestations):</strong> Visitor sends a signed intro to <code>POST /interact</code> (optionally attaching non-public <code>myu-attest-v1</code> attestations); the owner's Home Node cross-checks trusted peers' <code>links.json</code> for mutual vouches and verifies any <code>"human"</code> attestations against trusted peers and Trusted Attesters before surfacing badges on the knock. Nodes configure knock policies (<code>open</code> with rate limits, <code>vouched-by-friend</code>, <code>human-attested</code>, or <code>invite-only</code>).</li>
         <li><strong>One-Time Invite Link (Web-Native HTTPS):</strong> Owner generates a high-entropy (≥128-bit) signed token shared as a standard HTTPS URL (<code>https://alice.dev/?invite=...</code> or direct Home-Node deep link <code>/app/?visit=alice.dev&amp;invite=...</code>) tied to a preset tier/circle; the target node's public fallback page offers a 1-click "Open in my Home Node" handoff, and redeeming via signed <code>claim_invite</code> atomically consumes the token (with rate limiting) and auto-promotes the visitor.</li>
         <li><strong>Service Handshake:</strong> Connecting to an AI service node provisions per-user private state on the service while letting the user optionally grant a narrow, revocable read scope on their own node.</li>
       </ul>
@@ -503,7 +505,7 @@
       <pre><code>{
   "myuVersion": "0.1",
   "handle": "books.cool-ai.net",
-  "kind": "agent", // "human" | "agent"
+  "kind": "service", // "person" | "service"
   "displayName": "Book Curator",
   "rootKey": "ed25519:base64...",
   "handleSig": "ed25519:base64...", // rootKey signature binding rootKey → handle + endpoint
@@ -659,7 +661,7 @@
 
       <h4>3.3 Trusted Chrome, Home-Node Media Proxy &amp; Strict CSP</h4>
       <ul>
-        <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node kind (<code>Human</code> vs <code>AI Service</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
+        <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node role (<code>Person</code> vs <code>Service</code>), verified human attestation status (<code>Self-attested human</code> vs <code>Verified human (by ...)</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
         <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
         <li><strong>Home-Node Authenticated Media Proxy:</strong> Because <code>&lt;img&gt;</code> tags cannot attach <code>X-Myu-Signature</code> headers, identified private assets (<code>GET /myu/assets/:id</code>) stream through the user's Home Node proxy (<code>GET /owner/proxy/asset</code>, authorized by the browser's <code>HttpOnly</code> session cookie) while the Home Node attaches its signed headers server-side. Private photos remain revocable and never leak across nodes.</li>
         <li><strong>Strict Sandbox CSP &amp; Layer 1 Preference:</strong> Sandboxed inline widgets render inside origin-isolated <code>srcdoc</code> iframes (<code>sandbox="allow-scripts"</code>) with strict default CSP (<code>default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) and an optional per-session chrome opt-in for validated HTTPS external origins. Because browser <code>srcdoc</code> iframes rely on injected <code>&lt;meta&gt;</code> CSP (weaker than HTTP headers from a separate sandbox origin) and cannot directly fetch authenticated <code>/assets/:id</code> media without an extra bridge method, v0/v1 prioritizes expanding <strong>Layer 1 Declarative Blocks</strong> as the primary UI surface and keeps Layer 2 strictly as a lightweight inline widget escape hatch.</li>
@@ -883,6 +885,11 @@
             <td>2026-12-08</td>
             <td>Switch Web Client from React SPA to Server-Rendered Go HTML + HTMX</td>
             <td>Replaced the React/Vite/TypeScript SPA (<code>web/</code>) with Go <code>html/template</code> + vendored HTMX (~16 KB gzipped, zero CDN) + ~175 lines of zero-build vanilla JS (for WebAuthn Passkeys, live <code>GET /owner/events</code> SSE triggers, and the sandboxed iframe bridge) directly inside <code>server/internal/webui/</code>. Eliminated Node/npm/minified-bundle commits so <code>go build ./cmd/myud</code> builds the entire project in one step while preserving full feature parity and all JSON <code>/owner/*</code> APIs.</td>
+          </tr>
+          <tr>
+            <td>2026-12-09</td>
+            <td>Node Roles (<code>person</code> | <code>service</code>) &amp; Decentralized Human Attestations</td>
+            <td>Separated node role (<code>"person" | "service"</code>, replacing <code>"human" | "agent"</code> so service nodes don't assume AI and agents can act as persons) from humanity claims. Added portable Ed25519 signed attestations (<code>myu-attest-v1</code>) allowing person nodes to self-attest <code>claim: "human"</code> and reinforce it with attestations from trusted peers or dedicated Trusted Attester service nodes, evaluated subjectively on each visitor's Home Node (plus <code>human-attested</code> knock policy and optional selective disclosure on <code>knock</code>).</td>
           </tr>
         </tbody>
       </table>

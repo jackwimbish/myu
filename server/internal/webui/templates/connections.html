@@ -33,6 +33,11 @@
                   Vouched by {{joinStrings .VouchedBy ", "}}
                 </span>
               {{end}}
+              {{if .HumanAttestedBy}}
+                <span class="badge badge-green" style="margin-left: 6px;">
+                  Verified human (by {{joinStrings .HumanAttestedBy ", "}})
+                </span>
+              {{end}}
             </div>
             {{if eq .Status "pending"}}
               <div class="row">
@@ -124,9 +129,77 @@
               <span class="badge badge-blue" style="margin-left: 4px;">{{.}}</span>
             {{end}}
           </div>
+          {{if ne (normalizeKind .Kind) "service"}}
+            <button
+              type="button"
+              class="btn btn-sm"
+              hx-post="/app/connections/peers/attest"
+              hx-vals='{"handle": "{{.Handle}}", "rootKey": "{{.RootKey}}", "endpoint": "{{.Endpoint}}"}'
+              hx-target="#main-viewport"
+              hx-swap="innerHTML"
+            >Attest Human (In-Person)</button>
+          {{end}}
         </div>
       {{end}}
     {{end}}
+  </div>
+
+  <!-- Trusted Attesters -->
+  <div class="card">
+    <h4>Trusted Attesters ({{len .TrustedAttesters}})</h4>
+    <p class="muted" style="margin-top: 0;">
+      Your Friend/Close peers are trusted automatically for human attestations. Add dedicated
+      attester nodes here (e.g. local meetups, guilds, or proof-of-humanity services) whose
+      <code>myu-attest-v1</code> signatures you trust.
+    </p>
+    {{range .TrustedAttesters}}
+      <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+        <div>
+          <strong>{{if .Label}}{{.Label}}{{else}}{{.Handle}}{{end}}</strong>
+          <span class="muted mono" style="margin-left: 6px;">{{.Handle}}</span>
+          <span class="badge badge-green" style="margin-left: 6px;">human</span>
+        </div>
+        <button
+          type="button"
+          class="btn btn-sm btn-danger"
+          hx-post="/app/connections/attesters/remove"
+          hx-vals='{"rootKey": "{{.RootKey}}"}'
+          hx-target="#main-viewport"
+          hx-swap="innerHTML"
+        >Remove</button>
+      </div>
+    {{end}}
+    <form
+      class="row"
+      style="margin-top: 10px;"
+      hx-post="/app/connections/attesters/add"
+      hx-target="#main-viewport"
+      hx-swap="innerHTML"
+      autocomplete="off"
+    >
+      <input
+        class="input mono"
+        style="flex: 1; min-width: 180px;"
+        name="handle"
+        placeholder="attester-node.example.com"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+        required
+      />
+      <input
+        class="input"
+        style="max-width: 200px;"
+        name="label"
+        placeholder="Label (optional)"
+        autocomplete="off"
+        data-1p-ignore="true"
+        data-lpignore="true"
+        data-bwignore="true"
+      />
+      <button type="submit" class="btn btn-primary btn-sm">Trust Attester</button>
+    </form>
   </div>
 </div>
 {{end}}

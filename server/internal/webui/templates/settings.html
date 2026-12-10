@@ -26,6 +26,60 @@
     {{if .Error}}<p style="color: var(--red); margin: 8px 0 0;">{{.Error}}</p>{{end}}
   </div>
 
+  <!-- Humanity & Attestations (myu-attest-v1) -->
+  <div class="card">
+    <div class="between" style="margin-bottom: 6px;">
+      <h4 style="margin: 0;">Humanity &amp; Signed Attestations ({{len .Attestations}})</h4>
+      <span class="badge {{if .SelfAttestedHuman}}badge-green{{else}}badge-muted{{end}}">
+        {{if .SelfAttestedHuman}}Self-attested human{{else}}Not self-attested{{end}}
+      </span>
+    </div>
+    <p class="muted" style="margin-top: 0;">
+      Your node role is <code class="mono">{{.NodeKind}}</code>. You can self-attest human status
+      using your root Ed25519 key and publish reinforcing <code>myu-attest-v1</code> attestations
+      signed by trusted peers or attester nodes.
+    </p>
+    <div class="row" style="margin-bottom: 12px;">
+      {{if .SelfAttestedHuman}}
+        <button
+          type="button"
+          class="btn btn-sm btn-danger"
+          hx-post="/app/settings/attestations/self"
+          hx-vals='{"enabled": "0"}'
+          hx-target="#main-viewport"
+          hx-swap="innerHTML"
+        >Remove Self-Attestation</button>
+      {{else}}
+        <button
+          type="button"
+          class="btn btn-sm btn-primary"
+          hx-post="/app/settings/attestations/self"
+          hx-vals='{"enabled": "1"}'
+          hx-target="#main-viewport"
+          hx-swap="innerHTML"
+        >Self-Attest Human</button>
+      {{end}}
+    </div>
+    {{range .Attestations}}
+      <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+        <div>
+          <span class="badge badge-green">{{.Claim}}</span>
+          <strong class="mono" style="margin-left: 6px;">{{if .IssuerHandle}}{{.IssuerHandle}}{{else}}{{.IssuerRootKey}}{{end}}</strong>
+          {{if .Method}}<span class="badge badge-muted" style="margin-left: 6px;">{{.Method}}</span>{{end}}
+          <div class="muted mono">issued {{.IssuedAt}}{{if .ExpiresAt}} · expires {{.ExpiresAt}}{{end}}</div>
+        </div>
+        <button
+          type="button"
+          class="btn btn-sm btn-danger"
+          hx-post="/app/settings/attestations/remove"
+          hx-vals='{"issuerRootKey": "{{.IssuerRootKey}}", "claim": "{{.Claim}}"}'
+          hx-target="#main-viewport"
+          hx-swap="innerHTML"
+        >Remove</button>
+      </div>
+    {{end}}
+  </div>
+
   <!-- Passkeys (WebAuthn) -->
   <div class="card">
     <h4>Passkeys ({{len .Passkeys}})</h4>
