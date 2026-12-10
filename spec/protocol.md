@@ -87,6 +87,21 @@ myu-attest-v1
 - Verifiers MUST check `sig` against `issuerRootKey`, verify `expiresAt` (if non-empty), and evaluate trust subjectively against their own trusted peers and configured **Trusted Attesters** (ordinary `myu` nodes whose `rootKey` the owner trusts for a claim).
 - Public and self-signed attestations may be published in `/.well-known/myu.json` (`attestations[]`); privacy-sensitive peer attestations may alternatively be stored in a permissioned document or attached selectively to `POST /myu/interact` (`type: "knock"`).
 
+### 2.4 Crypto-Agility & Root Key Rotation (`myu-rotate-v1`, Reserved for v0.2)
+
+- **Algorithm Prefixes:** All public keys and signatures carry explicit algorithm prefixes (`ed25519:<base64>` in v0.1). Transport confidentiality relies on HTTPS / TLS 1.3 (which already negotiates hybrid post-quantum key exchange such as `X25519MLKEM768`). Future protocol versions may introduce post-quantum or hybrid signature prefixes (e.g., `mldsa44:`, `mldsa65:`, `ed25519+mldsa44:`) without breaking the envelope format.
+- **Root Key Rotation Record (`myu-rotate-v1`):** To upgrade a node's `rootKey` (e.g., migrating from `ed25519:` to a post-quantum `rootKey`, or recovering from a suspected key compromise) while preserving existing peer trust tiers, grants, and attestations, a manifest MAY publish an ordered `rotations[]` chain where each entry is counter-signed by both `oldRootKey` (`oldSig`) and `newRootKey` (`newSig`) over:
+
+```
+myu-rotate-v1
+<old-root-key>
+<new-root-key>
+<rotated-at-rfc3339>
+<reason-or-empty>
+```
+
+When a peer resolves a manifest presenting a valid `myu-rotate-v1` link from a previously pinned `oldRootKey` to `newRootKey` (with both signatures verified), the peer MAY re-pin its stored trust tier, circles, grants, and attestations to `newRootKey`.
+
 ## 3. Canonical HTTP Request Signing
 
 Signed requests carry headers:
