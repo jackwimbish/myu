@@ -1,0 +1,22 @@
+{{define "logo"}}<a class="brand" href="/app/" aria-label="myu home"><img alt="" src="/assets/myu/mark.svg" width="39" height="39">myu</a>{{end}}
+{{define "avatar"}}<span class="avatar tone-{{tone .}}" aria-hidden="true">{{initial (avatarLabel .)}}</span>{{end}}
+{{define "time"}}<time datetime="{{timestamp .}}" title="{{formatTime .}}">{{formatTime .}}</time>{{end}}
+{{define "i"}}<svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{{if eq . "compass"}}<circle cx="12" cy="12" r="9.5"/><path d="M16.5 7.5l-3 6-6 3 3-6z"/>
+{{else if eq . "contacts"}}<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14a5 5 0 0 1 4 5v1"/>
+{{else if eq . "inbox"}}<path d="M3 13l3-8h12l3 8v6H3zM3 13h5l2 3h4l2-3h5"/>
+{{else if eq . "house"}}<path d="M3 10l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>
+{{else if eq . "arrow"}}<path d="M4 12h16m-6-6 6 6-6 6"/>
+{{else if eq . "external"}}<path d="M6 18 18 6M7 6h11v11"/>
+{{else if eq . "down"}}<path d="M6 9l6 6 6-6"/>
+{{else if eq . "spark"}}<path d="M10 3c1 7 2 9 9 10-7 1-8 3-9 9-1-6-2-8-8-9 6-1 7-3 8-10ZM19 2v6m-3-3h6"/>
+{{else if eq . "globe"}}<circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4" ry="9.5"/><path d="M3 12h18"/>
+{{else if eq . "close"}}<path d="M6 6l12 12M6 18 18 6"/>
+{{else if eq . "key"}}<circle cx="16" cy="8" r="5.5"/><path d="M12 12 3 21h5v-3h3v-3l2-2M17 7h.5"/>
+{{else if eq . "lock"}}<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+{{else if eq . "signout"}}<path d="M10 3H4v18h6m-1-9h12m-5-5 5 5-5 5"/>
+{{else if eq . "plus"}}<path d="M4 12h16M12 4v16"/>
+{{else if eq . "eye"}}<path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/>
+{{else if eq . "pin"}}<path d="M8 3h8m-7 0-1 8-3 3v1h14v-1l-3-3-1-8m-3 12v6"/>
+{{else if eq . "refresh"}}<path d="M20 10a8 8 0 1 0-1 6m1-12v6h-6"/>
+{{end}}</svg>{{end}}

@@ -7,6 +7,7 @@
       <span class="badge {{if eq $normKind "service"}}badge-blue{{else}}badge-green{{end}}">
         {{if eq $normKind "service"}}Service{{else}}Person{{end}}
       </span>
+      {{if .SelfAttestedAgent}}<span class="badge badge-blue">Self-attested agent</span>{{end}}
       {{if .HumanAttestation.VerifiedBy}}
         <span class="badge badge-green">
           Verified human (by {{joinStrings .HumanAttestation.VerifiedBy ", "}})
@@ -15,7 +16,7 @@
         <span class="badge badge-amber">Self-attested human</span>
       {{end}}
       <span class="badge {{if .Identified}}badge-green{{else}}badge-muted{{end}}">
-        {{if .Identified}}Identified (Signed){{else}}Anonymous (IP-Private Proxy){{end}}
+        {{if .Identified}}Identified (Signed){{else}}Anonymous{{end}}
       </span>
       {{if gt .NodeGrantCount 0}}
         <span class="badge badge-amber">{{.NodeGrantCount}} active grant{{if ne .NodeGrantCount 1}}s{{end}}</span>
@@ -43,6 +44,7 @@
       {{end}}
     </div>
     <div class="trusted-chrome-right">
+      {{if ne .Manifest.Handle .HomeHandle}}
       <button
         type="button"
         class="btn btn-sm"
@@ -52,6 +54,7 @@
       >
         Knock
       </button>
+      {{end}}
       {{if .Identified}}
         <a class="btn btn-sm" href="/app/?visit={{urlquery .Manifest.Handle}}&amp;identify=0">
           Switch to Anonymous
@@ -68,43 +71,86 @@
         </button>
       {{end}}
     </div>
-  {{else}}
-    <div class="trusted-chrome-left">
-      <span class="badge badge-muted">No node loaded</span>
-      <span class="muted">Enter any handle above or click a pinned node on the left.</span>
-    </div>
   {{end}}
 </div>
 {{end}}
 
-{{define "browse_body"}}
-  {{if .Notice}}
-    <div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>
-  {{end}}
-  {{if .VisitError}}
-    <div class="card" style="border-color: var(--red);">
-      <strong>Unable to load node</strong>
-      <p class="muted" style="margin-top: 4px;">{{.VisitError}}</p>
-    </div>
-  {{end}}
+{{define "address"}}
+<form class="address-bar" method="GET" action="/app/" autocomplete="off">
+  {{template "i" "globe"}}
+  <input class="address-input" type="search" name="visit" value="{{.Address}}" autocomplete="off" aria-label="Node address" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Handle or node URL" required>
+  <button class="btn btn-primary">Visit {{template "i" "arrow"}}</button>
+</form>
+{{end}}
 
+{{define "home_activity"}}
+<div class="home-columns" data-pending-knocks="{{.PendingKnocks}}" hx-get="/app/" hx-trigger="myu:updates from:body, myu:connections from:body" hx-sync="this:replace" hx-swap="outerHTML">
+  <section>
+    <div class="section-heading"><h2>Recent activity</h2><a href="/app/updates">View all {{template "i" "arrow"}}</a></div>
+    <div class="card list">
+      {{range .Updates}}
+        {{template "activity_row" (dict "Event" . "Home" $.HomeHandle)}}
+      {{else}}
+        <div class="empty">{{template "i" "inbox"}}<h3>Your inbox is quiet</h3>
+          <p>Messages, knocks and shared updates will appear here.</p>
+          <a class="btn" href="/app/connections#invite">{{template "i" "plus"}}Invite someone</a>
+        </div>
+      {{end}}
+    </div>
+  </section>
+  <section>
+    <div class="section-heading"><h2>My network</h2><a href="/app/connections">Manage {{template "i" "arrow"}}</a></div>
+    <div class="card list">
+      {{range .PinnedNodes}}
+        <a class="person" href="/app/?visit={{urlquery .Handle}}">
+          {{if eq .Handle $.HomeHandle}}<span class="avatar home">{{template "i" "house"}}</span>{{else}}{{template "avatar" .Handle}}{{end}}
+          <div><strong>{{.Label}}</strong>{{if ne .Label .Handle}}<small>{{.Handle}}</small>{{end}}</div>
+          {{template "i" "pin"}}
+        </a>
+      {{end}}
+      {{range .Peers}}
+        <a class="person" href="/app/?visit={{urlquery .Handle}}">
+          {{template "avatar" .Handle}}
+          <div><strong>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Handle}}{{end}}</strong><small>{{if .DisplayName}}{{.Handle}} · {{end}}{{.Tier}}</small></div>
+          {{template "i" "external"}}
+        </a>
+      {{end}}
+      {{if not .Peers}}<a class="person" href="/app/connections"><span class="avatar">{{template "i" "contacts"}}</span>
+        <div><strong>{{if .PendingKnocks}}Review knocks{{else}}Connect with someone{{end}}</strong><small>{{if .PendingKnocks}}{{.PendingKnocks}} waiting for you{{else}}Create a one-time invitation{{end}}</small></div>{{template "i" "arrow"}}
+      </a>{{end}}
+    </div>
+  </section>
+</div>
+{{end}}
+
+{{define "browse_body"}}
+  {{if not .Address}}
+    <section class="landscape">
+      <div class="overline">{{template "i" "house"}}{{.HomeHandle}}</div>
+      <h1>Browse nodes</h1>
+      {{template "address" .}}
+    </section>
+  {{else}}
+    <div class="visit-bar">{{template "address" .}}</div>
+    {{template "trusted_chrome" .}}
+  {{end}}
+  {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+  {{if .VisitError}}
+    <div class="card" role="alert"><h3>Unable to load node</h3><p>{{.VisitError}}</p></div>
+  {{end}}
   {{if .View}}
+    <div class="reading">
     {{if .OfferMessage}}
       <details class="card peer-controls">
         <summary>Message {{.Manifest.Handle}}</summary>
-        <p class="muted">This conversation will be hosted by {{.Manifest.Handle}}. Open Updates to return to it.</p>
+        <p class="muted">{{.Manifest.Handle}} will host this conversation. Return to it in Updates.</p>
         {{template "chat_form" (dict "Ctx" .ViewCtx "Idx" "direct")}}
       </details>
     {{end}}
     {{template "render_view" .ViewCtx}}
-  {{else if not .VisitError}}
-    <div class="card">
-      <h3>Welcome to myu</h3>
-      <p class="muted">
-        Signed in to <code class="mono">{{.HomeHandle}}</code>. Enter any node handle above—or click
-        a pinned node—to browse with IP-private proxying and opt-in Ed25519 signing.
-      </p>
     </div>
+  {{else if not .VisitError}}
+    {{template "home_activity" .}}
   {{end}}
 {{end}}
 
@@ -212,7 +258,7 @@
         <input type="hidden" name="stream" value="1" />
         <textarea
           class="textarea"
-          name="input"
+          name="input" aria-label="Action input"
           autocomplete="off"
           data-1p-ignore="true"
           data-lpignore="true"
@@ -263,7 +309,7 @@
         <input
           class="input"
           style="flex: 1;"
-          name="text"
+          name="text" aria-label="Message"
           autocomplete="off"
           data-1p-ignore="true"
           data-lpignore="true"

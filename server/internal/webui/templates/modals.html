@@ -2,13 +2,13 @@
 <div class="modal-backdrop" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="badge badge-green" style="margin-bottom: 10px;">
-      myu Trusted Browser Confirmation
+      Confirm on your Home Node
     </div>
 
     {{if eq .Kind "identify"}}
       <h3 style="margin: 0 0 8px;">Identify yourself to {{.Handle}}?</h3>
       <p class="muted">
-        Your Home Node will sign this visit with its Ed25519 key so
+        Your Home Node will sign this visit so
         <strong class="mono">{{.Handle}}</strong> can reveal content matching your trust tier.
       </p>
       <div class="modal-actions">
@@ -41,8 +41,7 @@ EXPIRES: {{if .Expires}}{{.Expires}}{{else}}until revoked{{end}}</div>
     {{else if eq .Kind "knock"}}
       <h3 style="margin: 0 0 8px;">Knock on {{.Handle}}</h3>
       <p class="muted">
-        Send a signed intro note. If mutual friends vouch for you in their <code>links.json</code>,
-        your knock will carry their vouch badges automatically.
+        Send a signed introduction from your Home Node. This shares your handle, even if you’re browsing anonymously.
       </p>
       <form hx-post="/app/knock" hx-target="#modal-root" hx-swap="innerHTML" autocomplete="off">
         <input type="hidden" name="handle" value="{{.Handle}}" />
@@ -54,7 +53,7 @@ EXPIRES: {{if .Expires}}{{.Expires}}{{else}}until revoked{{end}}</div>
           data-1p-ignore="true"
           data-lpignore="true"
           data-bwignore="true"
-          placeholder="Hi! We met at the Austin meetup..."
+          aria-label="Introduction" placeholder="Say hello and share why you’d like to connect…"
         ></textarea>
         <div class="modal-actions">
           <button type="button" class="btn" onclick="document.getElementById('modal-root').innerHTML=''">Cancel</button>

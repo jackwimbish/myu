@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"myu/server/internal/httpapi"
 	"myu/server/internal/myucore"
@@ -54,7 +56,39 @@ func NewHandler(srv *httpapi.Server) http.Handler {
 			}
 			return m
 		},
-		"joinStrings":   strings.Join,
+		"joinStrings": strings.Join,
+		"initial": func(label string) string {
+			label = strings.TrimSpace(label)
+			if label == "" {
+				return "?"
+			}
+			r, _ := utf8.DecodeRuneInString(label)
+			return strings.ToUpper(string(r))
+		},
+		"avatarLabel": func(handle string) string { return strings.TrimPrefix(handle, "myu-") },
+		"tone": func(handle string) uint32 {
+			h := fnv.New32a()
+			h.Write([]byte(handle))
+			return h.Sum32() % 6
+		},
+		"activity": func(ev store.UpdateEvent) string {
+			switch ev.Reason {
+			case "message":
+				return "New message"
+			case "knock":
+				return "Sent you a knock"
+			case "trust_changed":
+				return "Changed your access"
+			case "attestation":
+				return "New attestation"
+			case "deleted":
+				return "Removed a document"
+			case "updated":
+				return "Updated a document"
+			}
+			return ev.Summary
+		},
+		"timestamp":     func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 		"normalizeKind": myucore.NormalizeNodeKind,
 		"formatTime": func(t time.Time) string {
 			if t.IsZero() {
@@ -251,6 +285,7 @@ type PageData struct {
 	PageTitle        string
 	ActiveTab        string
 	HomeHandle       string
+	HomeName         string
 	Address          string
 	CurrentSessionID string
 	PinnedNodes      []PinnedNode
@@ -262,6 +297,7 @@ type PageData struct {
 
 	// Browse tab
 	OfferMessage           bool
+	SelfAttestedAgent      bool
 	Manifest               *myucore.Manifest
 	HumanAttestation       store.HumanAttestationSummary
 	View                   *myucore.ViewResponse
@@ -342,7 +378,7 @@ func (u *UI) basePage(ctx context.Context, sess store.BrowserSession, activeTab,
 		PageTitle:        title,
 		ActiveTab:        activeTab,
 		HomeHandle:       cfg.Handle,
-		Address:          cfg.Handle,
+		HomeName:         cfg.DisplayName,
 		CurrentSessionID: sess.ID,
 		PinnedNodes:      pins,
 		PendingKnocks:    pendingKnocks,
@@ -462,6 +498,23 @@ func (u *UI) handleBrowse(w http.ResponseWriter, r *http.Request, sess store.Bro
 	if rawVisit == "" && inviteTok != "" {
 		rawVisit = data.HomeHandle
 	}
+	if rawVisit == "" {
+		data.Updates, _ = u.srv.Store.ListUpdates(r.Context(), 5)
+		peers, _ := u.srv.Store.ListPeers(r.Context())
+		pinned := make(map[string]bool)
+		for _, pin := range data.PinnedNodes {
+			pinned[strings.ToLower(pin.Handle)] = true
+		}
+		for _, p := range peers {
+			if !pinned[strings.ToLower(p.Handle)] {
+				data.Peers = append(data.Peers, p)
+			}
+		}
+		if isHTMX(r) {
+			u.render(w, "home_activity", data)
+			return
+		}
+	}
 	if rawVisit != "" {
 		data.Address = rawVisit
 		var identify bool
@@ -479,6 +532,12 @@ func (u *UI) handleBrowse(w http.ResponseWriter, r *http.Request, sess store.Bro
 			data.VisitError = err.Error()
 		} else {
 			data.Manifest = &manifest
+			for _, att := range manifest.Attestations {
+				if att.Claim == myucore.ClaimAgent && att.SubjectRootKey == manifest.RootKey && att.IssuerRootKey == manifest.RootKey && myucore.VerifyAttestation(att, time.Now()) == nil {
+					data.SelfAttestedAgent = true
+					break
+				}
+			}
 			data.HumanAttestation = u.srv.Store.EvaluateHumanAttestations(r.Context(), manifest.RootKey, manifest.Attestations, time.Now().UTC())
 			data.View = &view
 			data.Identified = isID
@@ -593,6 +652,15 @@ func (u *UI) handleInteract(w http.ResponseWriter, r *http.Request, _ store.Brow
 		userText := template.HTMLEscapeString(strings.TrimSpace(r.FormValue("text")))
 		fmt.Fprintf(w, `<div class="diff-box">You: %s</div><div class="diff-box">Node (%d): %s</div>`, userText, status, template.HTMLEscapeString(out))
 		return
+	}
+	if status >= 200 && status < 300 {
+		var result struct {
+			Recommendation string `json:"recommendation"`
+		}
+		if json.Unmarshal([]byte(out), &result) == nil && result.Recommendation != "" {
+			fmt.Fprintf(w, `<p class="notice">%s</p>`, template.HTMLEscapeString(result.Recommendation))
+			return
+		}
 	}
 	fmt.Fprintf(w, `<div class="diff-box">Status %d: %s</div>`, status, template.HTMLEscapeString(out))
 }
@@ -855,6 +923,12 @@ func (u *UI) populateConnections(ctx context.Context, data *PageData) {
 	data.Peers, _ = u.srv.Store.ListPeers(ctx)
 	data.Blocked, _ = u.srv.Store.BlockedPeers(ctx)
 	data.Knocks, _ = u.srv.Store.ListKnocks(ctx)
+	data.PendingKnocks = 0
+	for _, k := range data.Knocks {
+		if k.Status == "pending" {
+			data.PendingKnocks++
+		}
+	}
 	data.Grants, _ = u.srv.Store.ListGrants(ctx)
 	data.TrustedAttesters, _ = u.srv.Store.ListTrustedAttesters(ctx)
 }

@@ -38,7 +38,7 @@
       if (errEl) errEl.textContent = "Passkeys (WebAuthn) are not supported in this browser.";
       return;
     }
-    const orig = btn.textContent;
+    const orig = [...btn.childNodes];
     btn.disabled = true;
     btn.textContent = "Waiting for Passkey...";
     try {
@@ -82,7 +82,7 @@
     } catch (e) {
       if (errEl) errEl.textContent = String(e.message || e);
       btn.disabled = false;
-      btn.textContent = orig;
+      btn.replaceChildren(...orig);
     }
   };
 
@@ -94,7 +94,7 @@
       if (statusEl) statusEl.textContent = "Passkeys (WebAuthn) are not supported in this browser.";
       return;
     }
-    const orig = btn.textContent;
+    const orig = [...btn.childNodes];
     btn.disabled = true;
     btn.textContent = "Waiting for Authenticator...";
     try {
@@ -150,22 +150,94 @@
       if (statusEl) statusEl.textContent = String(e.message || e);
     } finally {
       btn.disabled = false;
-      btn.textContent = orig;
+      btn.replaceChildren(...orig);
     }
   };
 
-  // --- Steward Drawer Toggle ---
+  const steward = document.getElementById("steward");
   window.myuToggleSteward = function () {
-    const shell = document.getElementById("app-shell");
-    if (!shell) return;
-    shell.classList.toggle("steward-closed");
-    const closed = shell.classList.contains("steward-closed");
-    const btn = document.getElementById("steward-toggle-btn");
-    if (btn) btn.textContent = closed ? "Open Steward Drawer" : "Hide Steward Drawer";
-    try {
-      sessionStorage.setItem("myu_steward_closed", closed ? "1" : "0");
-    } catch (_) {}
+    if (!steward) return;
+    if (steward.open) steward.close();
+    else steward.showModal();
   };
+  steward?.addEventListener("click", event => {
+    if (event.target === steward && event.clientX < steward.getBoundingClientRect().left) steward.close();
+  });
+
+  const account = document.querySelector(".account");
+  document.addEventListener("click", event => {
+    if (account?.open && !account.contains(event.target)) account.open = false;
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    if (account?.open) {
+      account.open = false;
+      account.querySelector("summary").focus();
+    }
+    document.getElementById("modal-root")?.replaceChildren();
+  });
+
+  // Keep focus inside permission prompts, including prompts returned by HTMX.
+  const modalRoot = document.getElementById("modal-root");
+  if (modalRoot) {
+    let opener;
+    function syncModal() {
+      const prompt = modalRoot.querySelector(".modal-card");
+      if (prompt && !opener) opener = document.activeElement;
+      for (const el of document.querySelectorAll(".masthead, .viewport, .skip, .live-toast")) {
+        el.inert = Boolean(prompt);
+      }
+      if (prompt) {
+        prompt.tabIndex = -1;
+        (prompt.querySelector("textarea") || prompt).focus();
+      } else if (opener) {
+        opener.focus();
+        opener = null;
+      }
+    }
+    new MutationObserver(syncModal).observe(modalRoot, {childList: true});
+    syncModal();
+  }
+
+  document.getElementById("show-token")?.addEventListener("click", event => {
+    const input = document.getElementById("token");
+    const reveal = input.type === "password";
+    input.type = reveal ? "text" : "password";
+    event.currentTarget.setAttribute("aria-pressed", String(reveal));
+    event.currentTarget.setAttribute("aria-label", reveal ? "Hide owner token" : "Show owner token");
+  });
+
+  document.getElementById("toast-action")?.addEventListener("click", event => {
+    const toast = event.currentTarget.parentElement;
+    toast.classList.remove("visible");
+    if (toast.dataset.target === "steward") steward.showModal();
+    else if (toast.dataset.target) window.location.assign(toast.dataset.target);
+  });
+
+  function updateDisplay() {
+    for (const el of document.querySelectorAll("time[datetime]")) {
+      const date = new Date(el.dateTime);
+      const today = new Date().toDateString() === date.toDateString();
+      el.textContent = date.toLocaleString(undefined, {
+        ...(!today && { month: "short", day: "numeric", ...(date.getFullYear() !== new Date().getFullYear() && {year: "numeric"}) }),
+        hour: "numeric", minute: "2-digit"
+      });
+    }
+    const total = document.querySelector("[data-pending-knocks]")?.dataset.pendingKnocks;
+    const count = document.getElementById("knock-count");
+    if (total && count) {
+      count.textContent = total;
+      count.hidden = total === "0";
+    }
+  }
+  document.addEventListener("htmx:afterSwap", event => {
+    updateDisplay();
+    if (event.detail.target.id === "main-viewport") {
+      const thread = document.querySelector(".thread");
+      if (thread) thread.lastElementChild?.scrollIntoView({block: "center"});
+      else if (event.detail.elt?.matches("button,form")) window.scrollTo(0, 0);
+    }
+  });
 
   // --- Island 2: Live SSE Event Stream (/owner/events) + HTMX Event Triggers ---
   function initEventStream() {
@@ -175,8 +247,9 @@
     let toastTimer = null;
 
     const setStatus = (live) => {
-      badge.textContent = live ? "Live" : "Reconnecting";
-      badge.className = live ? "badge badge-green" : "badge badge-muted";
+      badge.title = live ? "Live updates on" : "Reconnecting";
+      badge.classList.toggle("live", live);
+      document.getElementById("stream-label").textContent = badge.title;
     };
 
     const showToast = (ev) => {
@@ -217,7 +290,8 @@
               window.htmx.trigger(document.body, "myu:proposals");
             }
             if (ev.type === "doc_changed") {
-              window.htmx.trigger(document.body, "myu:docs");
+              const notice = document.getElementById("doc-changed");
+              if (notice) notice.hidden = false;
             }
           }
           if (ev.type === "knock" || ev.type === "message" || ev.type === "ping" || ev.type === "proposal") {
@@ -344,15 +418,6 @@
     }
   });
 
-  document.addEventListener("DOMContentLoaded", () => {
-    try {
-      if (sessionStorage.getItem("myu_steward_closed") === "1") {
-        const shell = document.getElementById("app-shell");
-        if (shell) shell.classList.add("steward-closed");
-        const btn = document.getElementById("steward-toggle-btn");
-        if (btn) btn.textContent = "Open Steward Drawer";
-      }
-    } catch (_) {}
-    initEventStream();
-  });
+  updateDisplay();
+  initEventStream();
 })();

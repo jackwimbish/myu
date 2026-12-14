@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"myu/server/internal/appearance"
 	"myu/server/internal/myucore"
 )
 
@@ -119,6 +121,7 @@ func newServiceWithKeys(handle, endpoint string, rootPriv, devPriv ed25519.Priva
 
 func (s *Service) Handler() http.Handler {
 	mux := http.NewServeMux()
+	appearance.Mount(mux)
 	cors := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -133,7 +136,13 @@ func (s *Service) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, `<!doctype html><html><body style="font-family:system-ui;background:#0f1115;color:#e6ebf5;padding:40px;max-width:680px;margin:auto"><h1>Book Curator AI</h1><p>External <code>myu</code> AI Service Node (<code>%s</code>). Visit this handle from any <strong>myu</strong> Home Node browser.</p><p><a style="color:#60a5fa" href="/.well-known/myu.json">Manifest</a> · <a style="color:#34d399" href="/myu/view">Public View JSON</a></p></body></html>`, s.Handle)
+		fmt.Fprintf(w, `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Book Curator AI — myu</title><link rel="stylesheet" href="/assets/myu/base.css"><link rel="icon" href="/assets/myu/mark.svg"></head>
+<body class="public"><header class="public-header"><a class="brand" href="/"><img src="/assets/myu/mark.svg" alt="" width="39" height="39">myu</a></header>
+<main><section class="landscape"><small>Service · Public preview</small><h1>Book Curator AI</h1><strong>%s</strong></section>
+<div class="public-content"><section class="card"><h3>Find your next read</h3>
+<p>Visit this service from your Home Node for a book recommendation. You can choose to share your reading list for a more personal suggestion.</p>
+<p><a href="/.well-known/myu.json">Manifest</a> · <a href="/myu/view">Public view</a></p></section></div></main></body></html>`, html.EscapeString(s.Handle))
 	})
 	mux.HandleFunc("GET /.well-known/myu.json", cors(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -144,10 +153,11 @@ func (s *Service) Handler() http.Handler {
 		view := myucore.ViewResponse{
 			Mode:  "blocks",
 			Title: "Book Curator AI",
-			Theme: myucore.Theme{Accent: "#60a5fa", Surface: "dark", Font: "sans"},
+			Theme: myucore.Theme{Accent: "#cd4120", Surface: "light", Font: "sans"},
 			Blocks: []myucore.Block{
-				{Type: "Hero", Heading: "Book Curator AI", Subtitle: "Grant /lists/reading-list.md for personalized recs."},
-				{Type: "Widget", Height: 200, HTML: `<!doctype html><body><button onclick="parent.postMessage({method:'requestGrant',args:{path:'/lists/reading-list.md',reason:'Personalize book recommendations'}},'*')">Share Reading List</button></body>`},
+				{Type: "Hero", Heading: "Book Curator AI", Subtitle: "Get a general recommendation or share your reading list for a personal pick."},
+				{Type: "Button", Label: "Recommend a book", Action: "recommend_books"},
+				{Type: "Widget", Height: 110, HTML: `<!doctype html><style>body{font:14px system-ui;color:#1d3337;margin:15px}button{font:inherit;color:#fff;background:#cd4120;border:0;border-radius:9px;padding:10px 14px;cursor:pointer}</style><body><p>Request access to /lists/reading-list.md</p><button onclick="parent.postMessage({method:'requestGrant',args:{path:'/lists/reading-list.md',reason:'Personalize book recommendations'}},'*')">Share Reading List</button></body>`},
 			},
 		}
 		w.Header().Set("Content-Type", "application/json")

@@ -200,3 +200,51 @@ func TestOpenUpdatesAndReplyAcrossNodes(t *testing.T) {
 	}
 	t.Fatal("missing document event")
 }
+
+func TestHomeActivityAndNetwork(t *testing.T) {
+	ctx := t.Context()
+	router := &memRouter{routes: make(map[string]http.Handler)}
+	home, homeSrv := newNode(t, router, "jack.dev", "Jack")
+	peer, srv := newNode(t, router, "myu-ada.dev", "Ada")
+	web := signedIn(t, router, home)
+	web.request("", nil, 200, "Browse nodes", "Your inbox is quiet", "Create a one-time invitation")
+	if err := srv.SendSignedInteract(ctx, home.Config().Endpoint, myucore.InteractRequest{Type: "knock", Note: "A private introduction"}); err != nil {
+		t.Fatal(err)
+	}
+	web.request("", nil, 200, `data-pending-knocks="1"`, "Sent you a knock", "myu-ada.dev", "Review knocks")
+	web.request("connections", nil, 200, "A private introduction", `name="decision" value="approved"`, `name="decision" value="ignored"`)
+	knocks, err := home.ListKnocks(ctx)
+	if err != nil || len(knocks) != 1 {
+		t.Fatal(err, knocks)
+	}
+	web.request("connections/knocks/resolve", url.Values{"decision": {"approved"}, "tier": {"known"}, "id": {knocks[0].ID}}, 200, `data-pending-knocks="0"`, "Manage access for myu-ada.dev")
+	if _, err := home.PutDoc(ctx, "/links.json", "application/json", nil, `[{"handle":"myu-ada.dev","note":"Reading partner"}]`, &myucore.ACLRule{MinTier: myucore.TierOwner}); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("GET", web.origin+"/app/", nil)
+	req.AddCookie(web.cookie)
+	req.Header.Set("HX-Request", "true")
+	resp, err := web.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != 200 || strings.Contains(string(raw), "<main") || !strings.Contains(string(raw), "Reading partner") || strings.Count(string(raw), `class="person" href="/app/?visit=myu-ada.dev"`) != 1 {
+		t.Fatal(err, string(raw))
+	}
+	if err := peer.UpdateConfig(func(c *store.NodeConfig) error {
+		priv, err := c.RootPrivateKey()
+		if err != nil {
+			return err
+		}
+		att := myucore.Attestation{Claim: myucore.ClaimAgent, SubjectRootKey: c.RootKey, Method: myucore.AttestMethodSelf}
+		myucore.SignAttestation(priv, &att)
+		c.Attestations = []myucore.Attestation{att}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	homeSrv.Resolver.Invalidate("myu-ada.dev")
+	web.request("?visit=myu-ada.dev&identify=0", nil, 200, "Self-attested agent", "Anonymous")
+}

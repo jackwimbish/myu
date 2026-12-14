@@ -1,12 +1,12 @@
 {
-  "name": "myu — Progressive-Trust Node Browser",
+  "name": "myu — Home Node",
   "short_name": "myu",
-  "description": "Personal Home Node browser and Steward for the myu social network.",
+  "description": "Your personal space for connections, conversations and sharing on myu.",
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",
-  "background_color": "#0f1115",
-  "theme_color": "#0f1115",
+  "background_color": "#faf8f3",
+  "theme_color": "#faf8f3",
   "icons": [
     {
       "src": "/app/static/icon.svg",

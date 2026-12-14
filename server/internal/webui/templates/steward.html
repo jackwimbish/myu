@@ -2,7 +2,7 @@
 <div class="steward-header">
   <div>
     <strong>Personal Steward</strong>
-    <div class="muted">Home-node hosted · deterministic guardrails</div>
+    <div class="muted">Your approval is required before sharing.</div>
   </div>
   <button type="button" class="btn btn-sm" onclick="myuToggleSteward()">Close</button>
 </div>
@@ -11,15 +11,15 @@
   <div class="row">
     <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
       <input type="hidden" name="intent" value="summarize_knocks" />
-      <button type="submit" class="btn btn-sm">Summarize Knocks (Read-Only)</button>
+      <button type="submit" class="btn btn-sm">Summarize knocks</button>
     </form>
     <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
       <input type="hidden" name="intent" value="draft_private" />
-      <button type="submit" class="btn btn-sm">Save Scratchpad to /private/</button>
+      <button type="submit" class="btn btn-sm">Save private draft</button>
     </form>
     <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
       <input type="hidden" name="intent" value="propose_publish" />
-      <button type="submit" class="btn btn-sm">Propose Public Post</button>
+      <button type="submit" class="btn btn-sm">Propose public post</button>
     </form>
   </div>
 
@@ -35,8 +35,7 @@
 
   <div id="steward-log" style="display: grid; gap: 8px;">
     <div class="muted" style="font-size: 12px;">
-      Ask your Steward to organize <code>/private/</code>, draft posts, or summarize knocks. Widening
-      visibility always requires your 1-click approval above.
+      Draft a post, review introductions or ask about your node.
     </div>
   </div>
 </div>
@@ -51,7 +50,7 @@
 >
   <textarea
     class="textarea"
-    name="prompt"
+    name="prompt" aria-label="Ask your Steward"
     style="min-height: 64px;"
     autocomplete="off"
     data-1p-ignore="true"
@@ -66,7 +65,7 @@
 {{define "steward_proposals"}}
   {{if .}}
     <div style="display: grid; gap: 10px;">
-      <div class="rail-group-title" style="padding: 0;">Pending 1-Click Approvals ({{len .}})</div>
+      <div class="rail-group-title" style="padding: 0;">Waiting for approval ({{len .}})</div>
       {{range .}}
         <div class="card" style="border-color: var(--amber); margin-bottom: 0;">
           <div class="badge badge-amber" style="margin-bottom: 6px;">{{.Action}}</div>

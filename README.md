@@ -29,7 +29,7 @@ A circle belongs to the person who creates it. Giving the club its own identity 
 
 The [wire specification](spec/protocol.md) and [test vectors](spec/test-vectors/) cover identity, signed requests, and access rules. The [design document](docs/design.html) explains the architecture and open questions.
 
-The Go prototype includes a portable Home Node (`myud`), a browser with passkey sign-in and **Preview As**, and a [Book Curator service](server/examples/bookcurator/service.go). The optional Steward can draft documents and propose sharing changes for owner approval. Scripts and agents can use `myu-cli` or MCP with scoped device keys. You can run the examples without an AI provider.
+The Go prototype includes a portable Home Node (`myud`), a browser with passkey sign-in and **Preview as**, and a [Book Curator service](server/examples/bookcurator/service.go). The optional Steward can draft documents and propose sharing changes for owner approval. Scripts and agents can use `myu-cli` or MCP with scoped device keys. You can run the examples without an AI provider.
 
 ## The founding network
 
@@ -52,12 +52,12 @@ go -C server run ./cmd/myud serve \
 
 - Open the [public page](http://localhost:8080/) to see what a stranger can read.
 - Open the [Home Node browser](http://localhost:8080/app/) to manage your node.
-- Sign in once using the `ownerToken` printed on startup (or found in `server/myu-data/config.json` when using the command above), then enroll a **Passkey** under **Passkeys & Keys**.
+- Sign in once using the `ownerToken` printed on startup (or found in `server/myu-data/config.json` when using the command above), then open the account menu in the top right and choose **Passkeys & Keys** to add a passkey.
 - To connect the optional Steward to a model, pass `--llm-url` / `--llm-model` (or `MYU_LLM_URL`, `MYU_LLM_MODEL`, `MYU_LLM_API_KEY`).
 
-Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save Revision**. Switch **Preview As** between Public and Known to see who can read it. New documents in the editor start at **owner**. Circles and explicit grants can still give others access.
+Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save revision**. Switch **Preview as** between Public and Known to see who can read it. New documents in the editor start at **owner**. Circles and explicit grants can still give others access.
 
-In **Connections & Trust**, expand **Manage access** for a connected peer. Preview changes to their tier or circles to see which documents and assets they gain, lose, and keep. Removing a connection also revokes direct access and subscriptions. Blocking rejects future signed requests from that identity. Anyone can still read public pages anonymously.
+In **Connections**, expand **Manage access** for a connected peer. Preview changes to their tier or circles to see which documents and assets they gain, lose, and keep. Removing a connection also revokes direct access and subscriptions. Blocking rejects future signed requests from that identity. Anyone can still read public pages anonymously.
 
 To start a conversation, visit a person who has accepted you at Known or higher and choose **Identify as Me**. Use **Updates** to open a conversation, reply, or read a shared document. Opening a remote item sends a signed request to its host.
 
@@ -73,7 +73,7 @@ go -C server run ./cmd/book-curator \
   --local-http=true
 ```
 
-In **My Node**, save a sample list at `/lists/reading-list.md` with **Min Tier** set to `owner`. In **Browse Nodes**, visit `localhost:8090` and select **Share Reading List**. Review the path and recipient before approving. This demo requests access until revoked. You can revoke the grant under **Connections & Trust**.
+In **My Node**, save a sample list at `/lists/reading-list.md` with **Min Tier** set to `owner`. In **Browse**, visit `localhost:8090` and select **Share Reading List**. Review the path and recipient before approving. This demo requests access until revoked. You can revoke the grant under **Connections**.
 
 The [multi-node test](server/internal/httpapi/e2e_test.go) exercises the service before, during, and after a grant, including streamed responses.
 

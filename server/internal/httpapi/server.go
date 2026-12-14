@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"myu/server/internal/appearance"
 	"myu/server/internal/myucore"
 	"myu/server/internal/store"
 )
@@ -75,6 +76,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // peer interactions and the public landing page.
 func (s *Server) PeerHandler() http.Handler {
 	mux := http.NewServeMux()
+	appearance.Mount(mux)
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.renderPublicHTML(w, r, false) })
 	for _, pattern := range []string{"GET /open", "/.well-known/", "/myu/"} {
 		mux.Handle(pattern, s)
@@ -83,6 +85,7 @@ func (s *Server) PeerHandler() http.Handler {
 }
 
 func (s *Server) registerRoutes() {
+	appearance.Mount(s.mux)
 	// Lightweight Public HTML fallback & zero-JS "Open in my Home Node" redirect handoff.
 	s.mux.HandleFunc("GET /{$}", s.handlePublicHTML)
 	s.mux.HandleFunc("GET /open", s.handleOpenInHomeNode)

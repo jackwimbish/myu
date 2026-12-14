@@ -117,7 +117,7 @@ func TestServerRenderedHTMXWebUI(t *testing.T) {
 	loginPageResp, _ := noRedir.Get("https://bob.dev" + loginLoc)
 	loginHTML, _ := io.ReadAll(loginPageResp.Body)
 	loginPageResp.Body.Close()
-	if loginPageResp.StatusCode != http.StatusOK || !strings.Contains(string(loginHTML), "Home-Node Session Login") {
+	if loginPageResp.StatusCode != http.StatusOK || !strings.Contains(string(loginHTML), "Sign in to your Home Node") {
 		t.Fatalf("unexpected login page (%d)", loginPageResp.StatusCode)
 	}
 

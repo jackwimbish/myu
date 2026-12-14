@@ -24,149 +24,57 @@
     </form>
   </section>
 {{else}}
-<div hx-get="/app/connections" hx-trigger="myu:connections from:body" hx-target="#main-viewport" hx-swap="innerHTML">
-  <div class="between" style="margin-bottom: 14px;">
-    <h2 style="margin: 0;">Connections &amp; Trust</h2>
-    <button
-      type="button"
-      class="btn btn-sm"
-      hx-get="/app/connections"
-      hx-target="#main-viewport"
-      hx-swap="innerHTML"
-    >Refresh</button>
+<div data-pending-knocks="{{.PendingKnocks}}" hx-get="/app/connections" hx-trigger="myu:connections from:body" hx-target="#main-viewport" hx-swap="innerHTML">
+  <div class="page-heading">
+    <h1>Connections</h1>
+    <a class="btn btn-primary" href="#invite">{{template "i" "plus"}} Invite</a>
   </div>
-
-  {{if .Notice}}<div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>{{end}}
-  {{if .Error}}<div class="card" style="border-color: var(--red);"><strong>{{.Error}}</strong></div>{{end}}
-
-  <!-- Incoming Knocks -->
-  <div class="card">
-    <h4>Incoming Knocks ({{len .Knocks}})</h4>
-    {{if not .Knocks}}
-      <p class="muted">No knocks yet.</p>
-    {{else}}
-      {{range .Knocks}}
-        <div style="padding: 10px 0; border-bottom: 1px solid var(--border);">
-          <div class="between">
-            <div>
-              <strong class="mono">{{.Handle}}</strong>
-              <span class="badge {{if eq .Status "approved"}}badge-green{{else if eq .Status "pending"}}badge-amber{{else}}badge-muted{{end}}" style="margin-left: 6px;">
-                {{.Status}}
-              </span>
-              {{if .VouchedBy}}
-                <span class="badge badge-blue" style="margin-left: 6px;">
-                  Vouched by {{joinStrings .VouchedBy ", "}}
-                </span>
-              {{end}}
-              {{if .HumanAttestedBy}}
-                <span class="badge badge-green" style="margin-left: 6px;">
-                  Verified human (by {{joinStrings .HumanAttestedBy ", "}})
-                </span>
-              {{end}}
-            </div>
-            {{if eq .Status "pending"}}
-              <div class="row">
-                <button
-                  type="button"
-                  class="btn btn-sm btn-primary"
-                  hx-post="/app/connections/knocks/resolve"
-                  hx-vals='{"id": "{{.ID}}", "decision": "approved", "tier": "friend"}'
-                  hx-target="#main-viewport"
-                  hx-swap="innerHTML"
-                >Approve (Friend)</button>
-                <button
-                  type="button"
-                  class="btn btn-sm"
-                  hx-post="/app/connections/knocks/resolve"
-                  hx-vals='{"id": "{{.ID}}", "decision": "approved", "tier": "known"}'
-                  hx-target="#main-viewport"
-                  hx-swap="innerHTML"
-                >Approve (Known)</button>
-                <button
-                  type="button"
-                  class="btn btn-sm btn-danger"
-                  hx-post="/app/connections/knocks/resolve"
-                  hx-vals='{"id": "{{.ID}}", "decision": "ignored"}'
-                  hx-target="#main-viewport"
-                  hx-swap="innerHTML"
-                >Ignore</button>
-              </div>
-            {{end}}
-          </div>
-          <p class="muted" style="margin: 6px 0 0;">{{.Note}}</p>
-        </div>
-      {{end}}
-    {{end}}
-  </div>
-
-  <!-- Mint One-Time HTTPS Invite Link -->
-  <div class="card">
-    <h4>Mint One-Time Invite Link</h4>
-    <form class="row" hx-post="/app/connections/invites/create" hx-target="#invite-output" hx-swap="innerHTML">
-      <select class="select" name="tier" style="width: 140px;">
-        <option value="known">known</option>
-        <option value="friend" selected>friend</option>
-        <option value="close">close</option>
-      </select>
-      <button type="submit" class="btn btn-primary btn-sm">Generate Single-Use HTTPS Invite</button>
-    </form>
-    <div id="invite-output"></div>
-  </div>
-
-  <!-- Active AI Service Read Grants -->
-  <div class="card">
-    <h4>Active Scoped Read Grants ({{len .Grants}})</h4>
-    {{if not .Grants}}
-      <p class="muted">No active scoped read grants.</p>
-    {{else}}
-      {{range .Grants}}
-        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+  {{if .Notice}}<p class="notice">{{.Notice}}</p>{{end}}
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  {{if .PendingKnocks}}
+  <section class="card">
+    <h3>Incoming knocks <span class="count">{{.PendingKnocks}}</span></h3>
+    <p class="muted">Known lets someone message you and read your Known posts. Friends can also see Friend posts and vouch for people.</p>
+    {{range .Knocks}}
+      {{if eq .Status "pending"}}
+        <article class="knock">
+          {{template "avatar" .Handle}}
           <div>
-            <strong class="mono">{{if .Handle}}{{.Handle}}{{else}}{{.RootKey}}{{end}}</strong>
-            <span class="badge badge-amber" style="margin-left: 6px;">{{.Path}}</span>
-            {{if .ExpiresAt}}<span class="muted" style="margin-left: 6px;">expires {{.ExpiresAt}}</span>{{end}}
+            <div class="between"><a class="name" href="/app/?visit={{urlquery .Handle}}&amp;identify=0">{{.Handle}}</a>{{template "time" .CreatedAt}}</div>
+            {{if .VouchedBy}}<span class="badge badge-blue">Vouched by {{joinStrings .VouchedBy ", "}}</span>{{end}}
+            {{if .HumanAttestedBy}}<span class="badge badge-green">Verified human (by {{joinStrings .HumanAttestedBy ", "}})</span>{{end}}
+            <p>{{.Note}}</p>
+            <form class="row" hx-post="/app/connections/knocks/resolve" hx-target="#main-viewport">
+              <input type="hidden" name="id" value="{{.ID}}">
+              <select class="select" style="width:auto" name="tier" aria-label="Access for {{.Handle}}">
+                <option value="known">Known</option><option value="friend">Friend</option>
+              </select>
+              <button class="btn btn-primary" name="decision" value="approved">Accept</button>
+              <button class="btn" name="decision" value="ignored">Ignore</button>
+            </form>
           </div>
-          <button
-            type="button"
-            class="btn btn-sm btn-danger"
-            hx-post="/app/connections/grants/revoke"
-            hx-vals='{"id": "{{.ID}}"}'
-            hx-target="#main-viewport"
-            hx-swap="innerHTML"
-          >Revoke Immediately</button>
-        </div>
+        </article>
       {{end}}
     {{end}}
-  </div>
-
+  </section>
+  {{end}}
   <!-- Connected Peers -->
   <div class="card">
-    <h4>Connected Peers ({{len .Peers}})</h4>
+    <h4>Your connections ({{len .Peers}})</h4>
     {{if not .Peers}}
-      <p class="muted">No connected peers yet.</p>
+      <p class="muted">Once you accept a knock, you can manage access here.</p>
     {{else}}
       {{range .Peers}}
-        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
-          <div>
-            <a class="btn btn-sm" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
+        <div class="contact">
+          <div class="row">
+            {{template "avatar" .Handle}} <a class="name" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
             <span class="badge badge-green" style="margin-left: 6px;">{{.Tier}}</span>
             {{range .Circles}}
               <span class="badge badge-blue" style="margin-left: 4px;">{{.}}</span>
             {{end}}
           </div>
-          {{if ne (normalizeKind .Kind) "service"}}
-            <button
-              type="button"
-              class="btn btn-sm"
-              hx-post="/app/connections/peers/attest"
-              hx-vals='{"handle": "{{.Handle}}", "rootKey": "{{.RootKey}}", "endpoint": "{{.Endpoint}}"}'
-              hx-target="#main-viewport"
-              hx-swap="innerHTML"
-            >Attest Human (In-Person)</button>
-          {{end}}
-        </div>
         <details class="peer-controls">
-          <summary>Manage access for {{.Handle}}</summary>
+          <summary><span class="sr-only">Manage access for {{.Handle}}</span><span aria-hidden="true">Manage access</span></summary>
           <form method="post" action="/app/connections/peers/change">
             <input type="hidden" name="rootKey" value="{{.RootKey}}">
             <div class="row">
@@ -188,7 +96,18 @@
               <button class="btn btn-sm btn-danger" name="action" value="block">Block…</button>
             </div>
           </form>
+          {{if ne (normalizeKind .Kind) "service"}}
+            <button
+              type="button"
+              class="btn btn-sm"
+              hx-post="/app/connections/peers/attest"
+              hx-vals='{"handle": "{{.Handle}}", "rootKey": "{{.RootKey}}", "endpoint": "{{.Endpoint}}"}'
+              hx-target="#main-viewport"
+              hx-swap="innerHTML"
+              hx-confirm="Have you verified this person’s identity in person? This will sign and send a human attestation.">Attest human</button>
+          {{end}}
         </details>
+        </div>
       {{end}}
     {{end}}
   </div>
@@ -207,13 +126,57 @@
   </div>
   {{end}}
 
-  <!-- Trusted Attesters -->
+
+  <div id="invite" class="card">
+    <h4>Invite someone</h4>
+    <p class="muted">Anyone with the link can use it once to join at the access level you choose.</p>
+    <form class="row" style="margin-top:14px" hx-post="/app/connections/invites/create" hx-target="#invite-output">
+      <select class="select" name="tier" aria-label="Invitation access" style="width:auto">
+        <option value="known">Known</option><option value="friend">Friend</option><option value="close">Close</option>
+      </select>
+      <button type="submit" class="btn btn-primary">Create invite link</button>
+    </form>
+    <div id="invite-output" role="status"></div>
+  </div>
+  {{if gt (len .Knocks) .PendingKnocks}}
+  <details class="card disclosure"><summary>Past knocks</summary>
+    {{range .Knocks}}{{if ne .Status "pending"}}
+    <div class="between"><a href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a><span class="badge badge-muted">{{.Status}}</span></div>
+    <p class="muted">{{.Note}}</p>
+    {{end}}{{end}}
+  </details>
+  {{end}}
+  <!-- Active AI Service Read Grants -->
   <div class="card">
-    <h4>Trusted Attesters ({{len .TrustedAttesters}})</h4>
+    <h4>Document grants ({{len .Grants}})</h4>
+    {{if not .Grants}}
+      <p class="muted">No active scoped read grants.</p>
+    {{else}}
+      {{range .Grants}}
+        <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
+          <div>
+            <strong class="mono">{{if .Handle}}{{.Handle}}{{else}}{{.RootKey}}{{end}}</strong>
+            <span class="badge badge-amber" style="margin-left: 6px;">{{.Path}}</span>
+            {{if .ExpiresAt}}<span class="muted" style="margin-left: 6px;">expires {{.ExpiresAt}}</span>{{end}}
+          </div>
+          <button
+            type="button"
+            class="btn btn-sm btn-danger"
+            hx-post="/app/connections/grants/revoke"
+            hx-vals='{"id": "{{.ID}}"}'
+            hx-target="#main-viewport"
+            hx-swap="innerHTML"
+          >Revoke</button>
+        </div>
+      {{end}}
+    {{end}}
+  </div>
+
+  <!-- Trusted Attesters -->
+  <details class="card disclosure">
+    <summary>Trusted attesters ({{len .TrustedAttesters}})</summary>
     <p class="muted" style="margin-top: 0;">
-      Your Friend/Close peers are trusted automatically for human attestations. Add dedicated
-      attester nodes here (e.g. local meetups, guilds, or proof-of-humanity services) whose
-      <code>myu-attest-v1</code> signatures you trust.
+      You trust Friend and Close connections to vouch for people. You can also trust a separate node to verify people.
     </p>
     {{range .TrustedAttesters}}
       <div class="between" style="padding: 8px 0; border-bottom: 1px solid var(--border);">
@@ -244,7 +207,7 @@
         class="input mono"
         style="flex: 1; min-width: 180px;"
         name="handle"
-        placeholder="attester-node.example.com"
+        aria-label="Attester handle" placeholder="attester-node.example.com"
         autocomplete="off"
         data-1p-ignore="true"
         data-lpignore="true"
@@ -255,7 +218,7 @@
         class="input"
         style="max-width: 200px;"
         name="label"
-        placeholder="Label (optional)"
+        aria-label="Attester label" placeholder="Label (optional)"
         autocomplete="off"
         data-1p-ignore="true"
         data-lpignore="true"
@@ -263,7 +226,7 @@
       />
       <button type="submit" class="btn btn-primary btn-sm">Trust Attester</button>
     </form>
-  </div>
+  </details>
 </div>
 {{end}}
 

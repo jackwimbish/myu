@@ -1,26 +1,27 @@
 {{define "my_node_body"}}
-<div hx-get="/app/my-node" hx-trigger="myu:docs from:body" hx-target="#main-viewport" hx-swap="innerHTML">
-  <div class="between" style="margin-bottom: 14px;">
-    <h2 style="margin: 0;">My Node — Preview As &amp; Doc Editor</h2>
+<div class="documents">
+  <div class="page-heading">
+    <h1>My Node</h1>
     <button
       type="button"
       class="btn btn-sm"
-      hx-get="/app/my-node?as={{urlquery .PreviewAs}}"
+      hx-get="/app/my-node" hx-include="#preview-as"
       hx-target="#main-viewport"
       hx-swap="innerHTML"
-    >Refresh</button>
+    >{{template "i" "refresh"}} Refresh</button>
   </div>
 
   {{if .Notice}}<div class="card" style="border-color: var(--accent);"><strong>{{.Notice}}</strong></div>{{end}}
   {{if .Error}}<div class="card" style="border-color: var(--red);"><strong>{{.Error}}</strong></div>{{end}}
 
+  <p id="doc-changed" class="notice" role="status" hidden>Your documents have changed. Save your work before refreshing.</p>
   <!-- Preview As Switcher -->
   <div class="preview-bar">
-    <strong>Preview As:</strong>
+    <label for="preview-as">Preview as</label>
     <select
       class="select"
       style="width: auto; min-width: 180px;"
-      name="as"
+      name="as" id="preview-as"
       hx-get="/app/my-node/preview"
       hx-target="#preview-pane"
       hx-swap="innerHTML"
@@ -36,7 +37,7 @@
         </option>
       {{end}}
     </select>
-    <span class="muted">Uses the exact deterministic ACL filter real visitors hit.</span>
+    <span class="muted">See what this visitor can read.</span>
   </div>
 
   <div id="preview-pane" class="card" style="margin-bottom: 18px;">
@@ -55,7 +56,7 @@
             <div>
               <button
                 type="button"
-                class="btn btn-sm"
+                class="btn btn-sm doc-link"
                 hx-get="/app/my-node/editor?path={{urlquery .Path}}"
                 hx-target="#doc-editor-card"
                 hx-swap="outerHTML"
@@ -66,7 +67,7 @@
             <button
               type="button"
               class="btn btn-sm btn-danger"
-              hx-post="/app/my-node/docs/delete"
+              hx-confirm="Delete this document?" hx-post="/app/my-node/docs/delete"
               hx-vals='{"path": "{{.Path}}"}'
               hx-target="#main-viewport"
               hx-swap="innerHTML"
@@ -84,7 +85,7 @@
 
 {{define "preview_pane"}}
   <div class="between" style="margin-bottom: 10px;">
-    <h4 style="margin: 0;">Live Preview ({{.PreviewAs}})</h4>
+    <h4 style="margin: 0;">Preview</h4>
     <span class="badge badge-amber">{{len .PreviewDocs}} visible doc{{if ne (len .PreviewDocs) 1}}s{{end}}</span>
   </div>
   {{if .PreviewView}}
@@ -95,7 +96,7 @@
 {{define "doc_editor_card"}}
 <div id="doc-editor-card" class="card">
   <div class="between">
-    <h4>Write / Edit Document</h4>
+    <h4>{{if .EditPath}}Edit document{{else}}Write a document{{end}}</h4>
     <button type="button" class="btn btn-sm" hx-get="/app/my-node/editor" hx-target="#doc-editor-card" hx-swap="outerHTML">New document</button>
   </div>
   <form
@@ -106,7 +107,7 @@
     autocomplete="off"
   >
     <label>
-      <div class="muted">Semantic Path</div>
+      <div class="muted">Document path</div>
       <input
         class="input mono"
         name="path"
@@ -119,7 +120,7 @@
         required
       />
     </label>
-    <div class="row">
+    <div class="row sharing">
       <label style="flex: 1;">
         <div class="muted">Min Tier</div>
         <select class="select" name="minTier">
@@ -131,7 +132,7 @@
         </select>
       </label>
       <label style="flex: 1;">
-        <div class="muted">Also share with circles (comma-separated)</div>
+        <div class="muted">Circles (comma-separated)</div>
         <input
           class="input"
           name="circles"
@@ -157,7 +158,7 @@
       >{{.EditBody}}</textarea>
     </label>
     <div class="row">
-      <button type="submit" class="btn btn-primary">Save Revision</button>
+      <button type="submit" class="btn btn-primary">Save revision</button>
     </div>
   </form>
 
