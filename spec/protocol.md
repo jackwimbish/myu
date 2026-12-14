@@ -1,6 +1,10 @@
 # myu Protocol Wire Specification (v0.1)
 
-This document defines the exact wire-level canonical formats verified by the language-agnostic golden test vectors in [`spec/test-vectors/`](./test-vectors/). All implementations (Go Home Node, third-party web clients, headless CLI/MCP clients, external nodes) MUST pass these vectors identically.
+myu is a protocol for digital association. Independently operated nodes use signed identities to recognize one another. Each node decides what a peer may read and which interactions it accepts.
+
+This document specifies handle resolution, key and signature formats, attestations, document access rules, and browser cross-origin behavior. All implementations (Go Home Node, third-party web clients, headless CLI/MCP clients, external nodes) MUST pass the [language-agnostic test vectors](./test-vectors/) identically.
+
+For the [association model](../docs/design.html#associations) and [examples of peer interactions](../docs/design.html#protocol), see the design document. In v0.1, an association describes a relationship between participants. It requires no additional node kind or shared membership record.
 
 ## 1. Handles, Manifest Resolution & Web-Native Links
 

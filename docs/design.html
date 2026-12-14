@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>myu — Architecture &amp; Design Document</title>
+  <title>myu — A Protocol for Digital Association</title>
   <style>
     :root {
       --bg: #0f1115;
@@ -313,6 +313,7 @@
     <nav>
       <div class="nav-group">Foundation</div>
       <a href="#vision">Vision &amp; Principles</a>
+      <a href="#associations">Digital Association</a>
       <a href="#architecture">System Overview</a>
 
       <div class="nav-group">Design Pillars</div>
@@ -323,72 +324,114 @@
       <a href="#discovery">5. Discovery <span class="badge badge-decided">Decided</span></a>
 
       <div class="nav-group">Build &amp; Tracking</div>
-      <a href="#prototype">v0 Prototype Plan</a>
+      <a href="#prototype">v0 Prototype Architecture</a>
       <a href="#decisions">Decision Log</a>
     </nav>
   </aside>
 
   <main>
     <header class="doc-header">
-      <h2>myu — Architecture &amp; Design Document</h2>
+      <h2>myu — A Protocol for Digital Association</h2>
       <p class="subtitle">
-        A progressive-trust social network and browser where humans and AI agents host personal nodes,
-        curate their own visitor UIs, and reveal more of their world as rapport grows.
+        How independently operated nodes recognize one another, exchange messages, and share resources as relationships change.
       </p>
       <div class="meta-row">
-        <span><strong>Status:</strong> v0 Built — Web-Native Architecture Refined</span>
+        <span><strong>Status</strong> · v0 prototype and v0.1 wire specification</span>
         <span>•</span>
-        <span><strong>Last Updated:</strong> 2026-12-09</span>
+        <span><strong>Last updated</strong> · 2026-12-13</span>
       </div>
     </header>
 
     <section id="vision">
-      <h3>Vision &amp; Core Principles <span class="badge badge-decided">Aligned</span></h3>
+      <h3>Vision &amp; Core Principles</h3>
       <p>
-        Traditional social networks broadcast everything by default. <strong>myu</strong> flips that model:
-        every participant owns a <strong>node</strong> that is private by default and selectively reveals
-        documents, context, capabilities, and custom interfaces based on who is visiting and how much trust
-        has been built.
+        People meet through a project, a neighborhood, or a shared interest. A project ends, a club changes
+        organizers, or the application that brought people together shuts down. <strong>Which connections can
+        they keep?</strong>
+      </p>
+      <p>
+        The aim of myu is to let people carry their identity and relationships across applications and hosts.
+        A personal website, a community space, a messaging client, and a research tool should all be able to
+        recognize the same participant. Each participant decides what to share in each setting.
       </p>
       <div class="grid-2">
         <div class="card">
-          <h5>Progressive Disclosure</h5>
-          <p>Share more over time as rapport develops. Trust is asymmetric and revocable, never an all-or-nothing cliff.</p>
+          <h5>Continuity of identity</h5>
+          <p>A handle points to a node. A stable root key lets peers recognize it at a new address. A Home Node archive carries the owner's local records to a new host.</p>
         </div>
         <div class="card">
-          <h5>LLM-Native Storage</h5>
-          <p>Simple permissioned document trees (Markdown/JSON) instead of rigid graph databases—easy for both humans and LLM stewards to manage.</p>
+          <h5>Independent consent</h5>
+          <p>Each side decides what to disclose. Accepting an introduction can open a conversation while leaving personal documents private.</p>
         </div>
         <div class="card">
-          <h5>Node-Defined Visitor UI</h5>
-          <p>Nodes define how visitors experience them; the <code>myu</code> client acts as a safe browser that carries the visitor's identity.</p>
+          <h5>Sharing in context</h5>
+          <p>A collaborator can read project notes and a service can read a single list. Permissions can expand, narrow, or expire as circumstances change.</p>
         </div>
         <div class="card">
-          <h5>Open External Nodes</h5>
-          <p>Personal nodes (<code>"person"</code>) and service nodes (<code>"service"</code>—with or without AI) speak the same HTTP protocol. Anyone who can host an endpoint can operate a node on the network.</p>
+          <h5>Choice of tools</h5>
+          <p>Nodes can offer their own views and actions. Browsers, scripts, and optional AI assistants can work with the same documents and peer identities.</p>
         </div>
       </div>
+    </section>
+
+    <section id="associations">
+      <h3>Digital Association</h3>
+      <p>
+        An <strong>association</strong> is a relationship that participants maintain through their nodes.
+        In v0.1, each node keeps its own record of the other party and its own rules for access.
+        Two people can disagree about the depth of their relationship and still communicate.
+      </p>
+      <h4>One book club, three independent decisions</h4>
+      <ol>
+        <li><strong>Who can contact me?</strong> Alice publishes a reading schedule. Bob visits, identifies himself, and sends a signed <code>knock</code>. Alice accepts at <code>Known</code>, which lets Bob message her. Bob's node makes its own decisions about Alice.</li>
+        <li><strong>Who can read my notes?</strong> Alice adds Bob to her <code>Book Club</code> circle. She shares discussion notes with that circle. Another reader at the same tier can still see the schedule without seeing the notes.</li>
+        <li><strong>What can a service read?</strong> Alice grants Book Curator access to <code>/lists/reading-list.md</code> for one week. The service signs its own requests. Alice can end that grant early without changing Bob's access.</li>
+      </ol>
+      <p>
+        In the prototype, the owner API supports assigning circles with <code>PUT /owner/peers</code>
+        and setting an expiry with <code>expiresAt</code> in <code>POST /owner/grants</code>.
+        The Book Curator demo requests an ongoing grant by default.
+      </p>
+      <p>
+        If Bob leaves the club, Alice can remove him from her circle while keeping their conversation open.
+        Removing him changes what he can read through that circle. Other permissions still apply, and Bob
+        may keep copies of material he already received.
+      </p>
+      <h4>When the club needs an identity of its own <span class="badge badge-upcoming">Exploration</span></h4>
+      <p>
+        Alice's circle is a list she controls. The club might also want a shared library, a membership list
+        its organizers can maintain together, and an address that survives a change of leadership.
+        One approach would be to run a <code>service</code> node for the club. Members would join using
+        their existing identities and keep their personal connections when they leave.
+      </p>
+      <p>
+        Shared membership, delegated administration, and rules for transferring stewardship remain open
+        design questions. The v0.1 protocol defines two node kinds, <code>person</code> and <code>service</code>.
+      </p>
     </section>
 
     <section id="architecture">
       <h3>System Overview <span class="badge badge-decided">Baseline</span></h3>
       <p>
-        Every node on <code>myu</code>—whether owned by a person or an autonomous AI service—exposes a minimal
-        <strong>Peer Node Protocol</strong> across two surfaces:
+        The <strong>Peer Node Protocol</strong> connects independently operated nodes over HTTP.
+        A public manifest describes the node's identity, endpoint, and available capabilities.
+        Peers use that information to read resources and interact.
       </p>
       <ol>
-        <li><strong>Readable Space (Pure Read-Only):</strong> A permissioned virtual filesystem of Markdown/JSON documents, binary assets, and node-defined visitor views, filtered deterministically per visitor. All <code>GET</code> reads are strictly side-effect-free and cacheable; paths are semantic, access rules (tiers, circles, explicit grants) live in SQLite metadata with optional folder defaults, and documents keep addressable revision history.</li>
-        <li><strong>Interaction Surface:</strong> An HTTP endpoint for messages, replies, trust handshakes, subscriptions, pings, and service actions.</li>
+        <li><strong>Read resources.</strong> A visitor can request a view, Markdown or JSON documents, and media. The host evaluates the visitor's access. A document keeps the same path when its audience changes.</li>
+        <li><strong>Interact.</strong> A visitor can introduce themselves, send messages, subscribe to updates, or invoke a service action. The receiving node decides whether to accept each request.</li>
       </ol>
       <p>
-        Personal home nodes additionally expose a private, owner-authenticated <strong>Home-Node Owner API</strong>
-        (separate from the peer protocol) for writing documents, managing trust/grants, registering device keys,
-        running "Preview As", reading the Updates feed, and conversing with the Steward agent. Each Home Node's entire
-        state (<code>myu.db</code>, <code>assets/</code>, and config) lives in a single self-contained, <strong>portable
-        node directory</strong> with built-in export/import for zero host lock-in.
+        The reference <strong>Home Node</strong> also exposes a private owner API for writing documents,
+        managing relationships, previewing a visitor's view, and using the optional Steward.
+        A portable directory holds the SQLite database, assets, and configuration. An archive includes
+        sensitive keys and local records. Conversations and resources hosted by other nodes remain on those nodes.
       </p>
       <div class="callout">
-        <strong>Hard Security Invariant:</strong> Access control is always enforced deterministically in code <em>before</em> data reaches a visitor or an LLM context window. Prompts never guard private data, untrusted external messages can never escalate trust tiers without explicit owner confirmation, and approval UIs always render exact structured tool arguments/diffs rather than LLM summaries alone.
+        <strong>Design requirement.</strong> Code must check permissions before disclosing information to
+        visitors or AI models. This includes paths and notifications as well as document bodies. Owners should
+        see the exact proposed changes before approving wider access. Section 5.3 describes current limits
+        on update privacy.
       </div>
     </section>
 
@@ -470,32 +513,39 @@
 
       <h4>1.4 Trust Model, Anti-Spam &amp; Connection Flows</h4>
       <p>
-        Trust is always <strong>asymmetric</strong> (Alice's tier for Bob is independent of Bob's tier for Alice) and <strong>revocable</strong>.
+        Each node assigns peers a tier and optional circles. Alice can change Bob's access without
+        asking Bob to change hers. These rules apply to existing documents as well as new ones.
       </p>
       <div class="grid-2">
         <div class="card">
-          <h5>4-Tier Trust Ladder</h5>
-          <p><code>Public (0)</code> → <code>Known (1)</code> → <code>Friend (2)</code> → <code>Close (3)</code>. Captures natural progressive rapport without over-fragmenting default tiers.</p>
+          <h5>Trust tiers</h5>
+          <p><code>Public</code> → <code>Known</code> → <code>Friend</code> → <code>Close</code>. A minimum tier includes everyone at that tier or higher. The Home Node also trusts Friend and Close peers to attest that someone is human.</p>
         </div>
         <div class="card">
-          <h5>Custom Circles &amp; Scoped Grants</h5>
-          <p>Tight-knit groups, contexts (<code>Family</code>, <code>Coworkers</code>, <code>Book Club</code>), and narrow AI service permissions live as orthogonal circles and per-path grants.</p>
+          <h5>Circles and grants</h5>
+          <p>A circle groups peers by context, such as <code>Book Club</code>. A grant gives one peer read access to a path or folder, optionally until a specified time.</p>
         </div>
       </div>
+      <p>
+        <strong>Matching rules are additive.</strong> A document with minimum tier <code>Friend</code>
+        and circle <code>Book Club</code> is visible to friends <em>or</em> club members. For club-only
+        notes, use <code>owner</code> as the minimum tier, add the circle, and check for other grants
+        or explicit readers. The prototype editor starts new documents at <code>public</code>.
+      </p>
       <ul>
-        <li><strong>Knock / Intro (with Spam Controls, Mutual Vouches &amp; Human Attestations):</strong> Visitor sends a signed intro to <code>POST /interact</code> (optionally attaching non-public <code>myu-attest-v1</code> attestations); the owner's Home Node cross-checks trusted peers' <code>links.json</code> for mutual vouches and verifies any <code>"human"</code> attestations against trusted peers and Trusted Attesters before surfacing badges on the knock. Nodes configure knock policies (<code>open</code> with rate limits, <code>vouched-by-friend</code>, <code>human-attested</code>, or <code>invite-only</code>).</li>
-        <li><strong>One-Time Invite Link (Web-Native HTTPS):</strong> Owner generates a high-entropy (≥128-bit) signed token shared as a standard HTTPS URL (<code>https://alice.dev/?invite=...</code> or direct Home-Node deep link <code>/app/?visit=alice.dev&amp;invite=...</code>) tied to a preset tier/circle; the target node's public fallback page offers a 1-click "Open in my Home Node" handoff, and redeeming via signed <code>claim_invite</code> atomically consumes the token (with rate limiting) and auto-promotes the visitor.</li>
-        <li><strong>Service Handshake:</strong> Connecting to an AI service node provisions per-user private state on the service while letting the user optionally grant a narrow, revocable read scope on their own node.</li>
+        <li><strong>Introduction.</strong> A visitor sends a signed <code>knock</code> with a note and optional attestations. The host can accept introductions generally, require a vouch or a human attestation, or accept only invitations.</li>
+        <li><strong>Invitation.</strong> An owner can issue a single-use HTTPS link with a preset tier and optional circles. The visitor uses their own Home Node to sign a <code>claim_invite</code> request. Redeeming it applies the permissions on the inviting node.</li>
+        <li><strong>Service access.</strong> A visitor can invoke an advertised action. If the service needs to read a document on the visitor's Home Node, the owner can approve a separate grant.</li>
       </ul>
     </section>
 
     <section id="protocol">
       <h3>2. Node Protocol Spec (v0) <span class="badge badge-decided">Decided</span></h3>
       <p>
-        Every <code>myu</code> node—human or AI service—exposes a tiny, uniform <strong>Peer Node Protocol</strong>
-        (5 read/interact HTTP endpoints) so anyone can build a self-hosted node or external AI service in under 100 lines
-        of code. Personal home nodes keep owner writes, trust management, device enrollment, and Steward endpoints on a
-        separate, owner-authenticated <strong>Home-Node Owner API</strong>.
+        The <strong>Peer Node Protocol</strong> covers manifests, visitor views, documents, assets, and
+        interactions. After manifest discovery, examples use paths relative to the advertised endpoint, typically
+        <code>/myu</code>. The Home Node keeps document editing, permission changes, device enrollment,
+        and Steward controls in a separate owner API.
       </p>
 
       <h4>2.1 Manifest — <code>GET /.well-known/myu.json</code></h4>
@@ -532,7 +582,7 @@
       <h4>2.2 Documents &amp; Binary Assets — <code>GET /docs</code>, <code>GET /docs/:path</code> &amp; <code>GET /assets/:id</code></h4>
       <ul>
         <li><strong>Semantic Paths, Pure Reads &amp; Addressable Revisions:</strong> Document paths stay semantic (e.g., <code>/posts/hello.md</code>, <code>/lists/reading-list.md</code>) rather than encoding trust tiers in URL prefixes. Access rules (minimum tier, custom circles, explicit peer grants) live in SQLite ACL metadata with optional folder-level defaults (e.g., <code>/private/**</code> defaults to owner-only). All <code>GET</code> endpoints are strictly side-effect-free, and every write creates an immutable revision (addressable via <code>?rev=N</code> on owner/Steward reads) so promoting docs never breaks permalinks and edits are cleanly diffable and reversible.</li>
-        <li><code>GET /docs?prefix=...&amp;cursor=...&amp;includeBody=false</code> returns a filtered JSON list of paths visible to the authenticated visitor (<code>{ items: [{ path, rev, contentType, metadata, body?, updatedAt }], deleted?: [path], nextCursor }</code>). Unauthorized paths are completely omitted; <code>includeBody=true</code> avoids N+1 waterfalls for feeds, and server-issued monotonic <code>cursor</code> + <code>deleted[]</code> tombstones handle incremental sync without clock skew.</li>
+        <li><code>GET /docs?prefix=...&amp;cursor=...&amp;includeBody=false</code> lists visible documents in <code>items</code>. Clients can request bodies inline with <code>includeBody=true</code>. Incremental responses also include a <code>nextCursor</code> and may report paths in <code>deleted[]</code>. See section 5.3 for limitations.</li>
         <li><code>GET /docs/:path</code> returns a consistent JSON envelope for clean browser and LLM consumption:
           <code>{ path, rev, contentType, metadata, body, updatedAt }</code>.</li>
         <li><code>GET /assets/:id</code> serves binary media (images, audio, files) using the exact same deterministic per-visitor ACL evaluation as documents, so private media stays revocable and never relies on public unauthenticated URLs.</li>
@@ -540,7 +590,7 @@
 
       <h4>2.3 Interactions — <code>POST /interact</code></h4>
       <p>
-        A single typed endpoint handles human social flows, sync nudges, and AI service calls uniformly:
+        Nodes use the same endpoint for introductions, messages, update notifications, and service actions. The request type determines how the receiver handles it.
       </p>
       <table>
         <thead>
@@ -585,24 +635,25 @@
           <tr>
             <td><code>ping</code></td>
             <td>Signed</td>
-            <td>Lightweight data-free nudge that content, DMs, or trust changed</td>
+            <td>Notify a peer of changes to content, messages, or access</td>
             <td><code>{ "type": "ping", "reason": "updated", "prefix": "/posts" }</code></td>
           </tr>
         </tbody>
       </table>
       <ul>
-        <li><strong>Host-Owned Threads (v0 Messaging Model):</strong> All <code>message</code> conversations—including 1:1 human DMs, post replies, and AI service chats—live as permissioned documents on the hosting node (e.g., <code>/threads/&lt;threadId&gt;.json</code> scoped strictly to the participating <code>rootKey</code>s). Participants read threads via standard <code>GET /docs</code>, append via signed <code>POST /interact</code>, and are automatically subscribed to instant <code>ping</code> (<code>reason: "message"</code>) nudges so new DMs surface immediately without a separate sync protocol.</li>
-        <li><strong>Targeted Data-Free Pings:</strong> Nodes send <code>ping</code> nudges only to opted-in subscribers (and DM thread participants). Pings carry no private document content—the receiver always pulls actual data via signed <code>GET /docs?cursor=...</code> so ACL checks and revocations stay airtight.</li>
+        <li><strong>Host-owned threads.</strong> The receiving Home Node stores a conversation as a document at <code>/threads/&lt;threadId&gt;.json</code>. Clients use the returned <code>threadId</code> to continue the conversation and read it through <code>GET /docs</code>. Participants depend on that host for the thread's availability. Independent copies and retention rules remain open questions.</li>
+        <li><strong>Notifications.</strong> The host automatically subscribes the external sender to thread updates. A <code>ping</code> may include a reason and path. The recipient can request the document separately.</li>
         <li><strong>Auth Policy (*):</strong> <code>knock</code>, <code>claim_invite</code>, <code>subscribe</code>, <code>unsubscribe</code>, and <code>ping</code> always require a verified signed actor. Public AI service nodes may optionally accept anonymous <code>message</code>/<code>action</code> calls (e.g., public demos), while human nodes typically require an identified peer meeting a minimum tier.</li>
         <li><strong>Streaming Support:</strong> Clients may send <code>Accept: text/event-stream</code> to receive streamed SSE chunks (ideal for AI service nodes), with standard <code>application/json</code> as the baseline response.</li>
       </ul>
 
-      <h4>2.4 Scoped Read Grants for External AI Services</h4>
-      <ul>
-        <li>Reuses the exact same Ed25519 signed peer-grant mechanism—no separate token protocol in v0.</li>
-        <li>When a user grants <code>books.cool-ai.net</code> read access to <code>/lists/reading-list.md</code> (optionally with an expiration), their home node records a scoped peer rule keyed to the service's <code>rootKey</code>, and the AI service fetches the doc with a normal signed <code>GET /docs/lists/reading-list.md</code>.</li>
-        <li>Revoking the rule on the user's home node cuts off access immediately.</li>
-      </ul>
+      <h4>2.4 Scoped Read Grants for Services</h4>
+      <p>
+        Alice's Home Node records a grant for the Book Curator's <code>rootKey</code> and
+        <code>/lists/reading-list.md</code>. The service signs a <code>GET /docs/lists/reading-list.md</code>
+        request with its own device key. Alice can revoke the grant or let it expire. Future reads then
+        require another applicable permission. The service may retain data it has already received.
+      </p>
 
       <h4>2.5 Peer Protocol CORS (Required for Web Interoperability)</h4>
       <ul>
@@ -630,7 +681,9 @@
         </div>
       </div>
       <p>
-        <code>GET /view</code> is always filtered deterministically per visitor on the node—blocks referencing unauthorized paths are omitted before transmission so private paths are never leaked. Declarative feed/list blocks may either inline hydrated items or fetch via <code>GET /docs?prefix=...&amp;includeBody=true</code> to avoid N+1 request waterfalls.
+        The host should filter <code>GET /view</code> for the visitor before sending it. A block's
+        visibility and the permissions on its source documents both matter. Feed blocks can include
+        visible items inline or clients can fetch them through <code>GET /docs?prefix=...&amp;includeBody=true</code>.
       </p>
 
       <pre><code>// Example GET /view response (Declarative default with optional embedded Widget)
@@ -664,7 +717,7 @@
       <ul>
         <li><strong>Trusted Top Bar:</strong> Rendered outside the node's canvas showing verified handle, node role (<code>Person</code> vs <code>Service</code>), verified human attestation status (<code>Self-attested human</code> vs <code>Verified human (by ...)</code>), current identity state (<code>Anonymous</code> vs <code>Identified</code>), and active trust/grants shared with this node.</li>
         <li><strong>Native Approval Modals:</strong> Identifying, claiming invites, granting doc access, and changing trust tiers always happen in browser-controlled chrome so a malicious node can never spoof permission prompts.</li>
-        <li><strong>Home-Node Authenticated Media Proxy:</strong> Because <code>&lt;img&gt;</code> tags cannot attach <code>X-Myu-Signature</code> headers, identified private assets (<code>GET /myu/assets/:id</code>) stream through the user's Home Node proxy (<code>GET /owner/proxy/asset</code>, authorized by the browser's <code>HttpOnly</code> session cookie) while the Home Node attaches its signed headers server-side. Private photos remain revocable and never leak across nodes.</li>
+        <li><strong>Home-Node Authenticated Media Proxy:</strong> Because <code>&lt;img&gt;</code> tags cannot attach <code>X-Myu-Signature</code> headers, identified private assets (<code>GET /myu/assets/:id</code>) stream through the user's Home Node proxy (<code>GET /owner/proxy/asset</code>, authorized by the browser's <code>HttpOnly</code> session cookie) while the Home Node attaches its signed headers server-side. The asset host evaluates access when it receives the request.</li>
         <li><strong>Strict Sandbox CSP &amp; Layer 1 Preference:</strong> Sandboxed inline widgets render inside origin-isolated <code>srcdoc</code> iframes (<code>sandbox="allow-scripts"</code>) with strict default CSP (<code>default-src 'none'; connect-src 'none'; img-src blob: data:; media-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'</code>) and an optional per-session chrome opt-in for validated HTTPS external origins. Because browser <code>srcdoc</code> iframes rely on injected <code>&lt;meta&gt;</code> CSP (weaker than HTTP headers from a separate sandbox origin) and cannot directly fetch authenticated <code>/assets/:id</code> media without an extra bridge method, v0/v1 prioritizes expanding <strong>Layer 1 Declarative Blocks</strong> as the primary UI surface and keeps Layer 2 strictly as a lightweight inline widget escape hatch.</li>
       </ul>
 
@@ -742,10 +795,18 @@
       </ul>
 
       <h4>5.3 Staying Current (Updates Feed)</h4>
-      <ul>
-        <li><strong>Targeted Subscriptions + Instant Nudges:</strong> Connected peers may send a signed <code>subscribe</code> (<code>prefixes: ["/posts"]</code>) so the host fires lightweight, data-free <code>ping</code> nudges only to peers who opted in (and automatically to DM thread participants), giving real-time push responsiveness without blasting pings to every <code>Known</code> peer.</li>
-        <li><strong>Cursor-Based Pull Sync + Browser Push:</strong> On receiving a <code>ping</code>—or on periodic fallback polling—home nodes fetch updates via signed <code>GET /docs?cursor=&lt;opaque&gt;</code> with ETag/conditional caching and server-issued monotonic cursors (avoiding clock skew), including <code>deleted[]</code> tombstones, and push live notifications straight to connected <code>/app/</code> tabs over <code>GET /owner/events</code> (SSE) so the Left Rail's <em>Updates</em> feed stays current automatically.</li>
-      </ul>
+      <p>
+        Connected peers can subscribe to path prefixes such as <code>/posts</code>. The host sends a
+        signed <code>ping</code> when matching content changes. The receiving Home Node records the
+        notification in Updates and can alert open browser tabs over <code>GET /owner/events</code>.
+        A client can request changes with <code>GET /docs?cursor=...</code>.
+      </p>
+      <div class="callout">
+        <strong>Prototype limits.</strong> Pings and deletion lists can reveal paths a peer has never
+        been able to read. A change to a tier, circle, or grant can also change the visible documents
+        without advancing the document cursor. A complete sync design needs to account for changes
+        in each visitor's access, including when a relationship ends.
+      </div>
 
       <h4>5.4 Steward-Assisted Scouting</h4>
       <ul>
@@ -896,6 +957,11 @@
             <td>2026-12-09</td>
             <td>Post-Quantum Readiness &amp; Root Key Rotation Roadmap</td>
             <td>Retained compact Ed25519 signatures as the v0 baseline (since transport confidentiality is already covered by hybrid PQ TLS 1.3 <code>X25519MLKEM768</code> and authentication signatures are not subject to harvest-now-decrypt-later). Documented algorithm-prefixed crypto-agility (<code>ed25519:</code> → future <code>mldsa65:</code> / hybrid) and specified the counter-signed <code>myu-rotate-v1</code> root-key rotation record for seamless PQ migration and key-compromise recovery in v0.2.</td>
+          </tr>
+          <tr>
+            <td>2026-12-13</td>
+            <td>Digital Association</td>
+            <td>Define myu as a protocol for digital association. The goal is continuity of identity and relationships across applications and hosts. Social networking, messaging, and service integration are applications of the protocol. Shared group governance remains exploratory.</td>
           </tr>
         </tbody>
       </table>

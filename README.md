@@ -2,26 +2,38 @@
 
 # myu
 
-A progressive-trust social protocol, personal Home Node server, and embedded browser for **person** and **service** nodes.
+**myu is a protocol for digital association.** It lets people and services form relationships across independently operated servers, exchange messages, and decide what to share with each other.
 
-Instead of broadcasting everything to a central platform by default, every participant on **myu** runs (or hosts) a **node** that starts private and progressively reveals documents, media, capabilities, and custom interfaces as rapport grows.
+The goal is for your relationships to outlast the applications you use. You should be able to change where you host your work, try a new tool, or leave a community while keeping your identity and the connections you made there.
 
----
+## What does an association look like?
 
-## Core Ideas
+Imagine you host a book club. You publish a reading schedule on your **Home Node**, the server that represents you on myu.
 
-- **One Protocol for Person & Service Nodes:** Every participant exposes the same 5-endpoint HTTP **Peer Node Protocol** (`/.well-known/myu.json`, `/myu/view`, `/myu/docs`, `/myu/assets/:id`, `/myu/interact`). Nodes declare `kind: "person"` (humans or autonomous agents acting as persons) or `kind: "service"` (directories, feeds, games, utilities, or AI-backed tools).
-- **Progressive, Asymmetric Trust:** Share along a 4-tier ladder (`Public` → `Known` → `Friend` → `Close`), orthogonal circles, and narrow revocable path grants (`GET /myu/docs/...`). Access control is always enforced deterministically in code before data reaches any visitor or LLM.
-- **Decentralized Identity & Human Attestations (`myu-attest-v1`):** Domain handles (`jack.dev`) and hosted handles (`alice@myu.social`) are bound to a stable Ed25519 `rootKey` with hostless migration. `"person"` nodes can self-attest `claim: "human"` and collect reinforcing Ed25519 attestations from trusted peers or dedicated **Trusted Attester** nodes—evaluated subjectively on each visitor's Home Node with no central gatekeeper.
-- **Home-Node-Served Browser & Zero-Key Custody:** Your Home Node embeds a server-rendered **Go `html/template` + HTMX** web browser and installable PWA at `/app/`. Humans sign in via **Passkeys (WebAuthn)** (with rate-limited `ownerToken` recovery) into revocable `HttpOnly` sessions—holding zero Ed25519 private keys in browser storage while the Home Node proxies both signed and IP-private `anonymous: true` visits.
-- **LLM-Native Storage & Guardrailed Steward:** Content lives as semantic-path Markdown/JSON documents with immutable revision history and SQLite ACL metadata inside a single portable node directory (`.tar.gz` export/import). A home-node **Steward** can freely draft under `/private/` and summarize knocks read-only, while widening visibility or grants always requires a 1-click deterministic approval card.
-- **First-Class Headless Agents (`myu-cli` + MCP):** Agents and scripts authenticate directly via least-privilege, root-signed **scoped device keys** (`owner:admin`, `owner:read`, `peer:visit`, `steward:draft`) over a zero-dependency Go CLI and MCP stdio server.
+- **A visitor** can read the schedule on the web. With a Home Node of their own, they can send a signed introduction called a *knock*.
+- **A fellow reader** can exchange messages with you once you accept their knock at the Known tier. You can add them to your Book Club circle to share discussion notes. They decide independently what to share with you.
+- **A recommendation service** can ask to read one document, your reading list. You can give it access for a week and revoke the grant early without changing what other readers see.
 
----
+The same address can serve all three visitors. Your node decides what each can read and which actions it accepts.
+
+A circle belongs to the person who creates it. Giving the club its own identity so it can manage membership and shared resources across changes of leadership is an [open design question](docs/design.html#associations).
+
+## How myu works
+
+1. **Find a node.** A handle such as `jack.dev` or `alice@myu.social` points to a public manifest. A stable signing key identifies the node across changes of address.
+2. **Make contact.** Browse public material, identify yourself to a peer, send a knock, or redeem a one-time invitation. Each side manages its own permissions.
+3. **Share in context.** Use a trust tier for a broad audience, a circle for a specific group, or a grant for a particular document or folder. In v0.1, any matching rule can allow a read. Removing a grant only ends access through that grant. It cannot recall copies already received.
+4. **Stay in touch.** Nodes can host conversations, notify subscribers of changes, and offer actions that other nodes can call over HTTP.
+
+## What's in this repository
+
+The [wire specification](spec/protocol.md) and [test vectors](spec/test-vectors/) cover identity, signed requests, and access rules. The [design document](docs/design.html) explains the architecture and open questions.
+
+The Go prototype includes a portable Home Node (`myud`), a browser with passkey sign-in and **Preview As**, and a [Book Curator service](server/examples/bookcurator/service.go). The optional Steward can draft documents and propose sharing changes for owner approval. Scripts and agents can use `myu-cli` or MCP with scoped device keys. You can run the examples without an AI provider.
 
 ## Quickstart
 
-Requires **Go 1.24+** (single-language pure-Go stack—zero Node, npm, or CGo required).
+Run these commands from the repository root with **Go 1.27.4 or later**. The browser is embedded in the server.
 
 ### 1. Run a Local Home Node (`myud`)
 
@@ -34,12 +46,16 @@ go -C server run ./cmd/myud serve \
   --local-http=true
 ```
 
-- **Public fallback preview (zero-JS HTML):** `http://localhost:8080/`
-- **Embedded HTML/HTMX Browser & PWA:** `http://localhost:8080/app/`
-- Sign in once using the `ownerToken` printed on startup (or found in `./myu-data/config.json`), then enroll a **Passkey** under **Passkeys & Keys**.
-- Optional Steward LLM wiring: pass `--llm-url` / `--llm-model` (or `MYU_LLM_URL`, `MYU_LLM_MODEL`, `MYU_LLM_API_KEY`).
+- Open the [public page](http://localhost:8080/) to see what a stranger can read.
+- Open the [Home Node browser](http://localhost:8080/app/) to manage your node.
+- Sign in once using the `ownerToken` printed on startup (or found in `server/myu-data/config.json` when using the command above), then enroll a **Passkey** under **Passkeys & Keys**.
+- To connect the optional Steward to a model, pass `--llm-url` / `--llm-model` (or `MYU_LLM_URL`, `MYU_LLM_MODEL`, `MYU_LLM_API_KEY`).
 
-### 2. Run the Reference External Service Node (`book-curator`)
+Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save Revision**. Switch **Preview As** between Public and Known to see who can read it. The editor defaults to **public** for new documents.
+
+### 2. Run the Book Curator service
+
+Leave the Home Node running and open a second terminal.
 
 ```bash
 go -C server run ./cmd/book-curator \
@@ -49,9 +65,13 @@ go -C server run ./cmd/book-curator \
   --local-http=true
 ```
 
-Visit `localhost:8090` from your Home Node browser (`/app/`) to test signed visits, SSE streaming on `POST /myu/interact`, scoped read grants (`/lists/reading-list.md`), and sandboxed `srcdoc` widgets.
+In **My Node**, save a sample list at `/lists/reading-list.md` with **Min Tier** set to `owner`. In **Browse Nodes**, visit `localhost:8090` and select **Share Reading List**. Review the path and recipient before approving. This demo requests access until revoked. You can revoke the grant under **Connections & Trust**.
 
-### 3. Portable Node Export / Import
+The [multi-node test](server/internal/httpapi/e2e_test.go) exercises the service before, during, and after a grant, including streamed responses.
+
+### 3. Export and import a Home Node
+
+The archive includes the node’s private keys and owner token. Keep it private.
 
 ```bash
 go -C server run ./cmd/myud export --data ./myu-data --out ./myu-backup.tar.gz
