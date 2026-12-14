@@ -1,4 +1,29 @@
 {{define "connections_body"}}
+{{with .Review}}
+  <section class="card">
+    {{if .Stale}}<p role="alert">Access changed since the last preview. Check the updated list before confirming.</p>{{end}}
+    <h3>Review {{.Action}} · {{.Peer.Handle}}</h3>
+    {{if eq .Action "edit"}}
+      <p>Tier <strong>{{.Peer.Tier}} → {{.Tier}}</strong></p>
+      <p>Circles <strong>{{if .Peer.Circles}}{{joinStrings .Peer.Circles ", "}}{{else}}none{{end}} → {{if .Circles}}{{joinStrings .Circles ", "}}{{else}}none{{end}}</strong></p>
+      <p class="muted">Known and higher can send messages. Friend and Close can also vouch for human identities. Direct grants and thread permissions stay in place.</p>
+    {{else}}
+      <p>This removes the connection, subscriptions, attester trust, grants and direct access to documents, threads and assets. Copies already received stay with the recipient.</p>
+      {{if eq .Action "block"}}<p>Signed requests from this identity will be rejected until you unblock it. Public pages remain available anonymously.</p>{{end}}
+    {{end}}
+    {{template "access_list" (dict "Label" "Gains access" "Paths" .Changes.Gained)}}
+    {{template "access_list" (dict "Label" "Loses access" "Paths" .Changes.Lost)}}
+    {{template "access_list" (dict "Label" "Keeps private access" "Paths" .Changes.Retained)}}
+    <form method="post" action="/app/connections/peers/change" class="row">
+      <input type="hidden" name="rootKey" value="{{.Peer.RootKey}}">
+      <input type="hidden" name="action" value="{{.Action}}">
+      <input type="hidden" name="tier" value="{{.Tier}}">
+      <input type="hidden" name="circles" value="{{joinStrings .Circles ", "}}">
+      <button class="btn {{if eq .Action "edit"}}btn-primary{{else}}btn-danger{{end}}" name="confirm" value="{{.Fingerprint}}">Confirm {{.Action}}</button>
+      <a href="/app/connections" class="btn">Cancel</a>
+    </form>
+  </section>
+{{else}}
 <div hx-get="/app/connections" hx-trigger="myu:connections from:body" hx-target="#main-viewport" hx-swap="innerHTML">
   <div class="between" style="margin-bottom: 14px;">
     <h2 style="margin: 0;">Connections &amp; Trust</h2>
@@ -140,9 +165,47 @@
             >Attest Human (In-Person)</button>
           {{end}}
         </div>
+        <details class="peer-controls">
+          <summary>Manage access for {{.Handle}}</summary>
+          <form method="post" action="/app/connections/peers/change">
+            <input type="hidden" name="rootKey" value="{{.RootKey}}">
+            <div class="row">
+              <label>Tier
+                <select name="tier" class="select">
+                  <option {{if eq .Tier "public"}}selected{{end}} value="public">Public</option>
+                  <option {{if eq .Tier "known"}}selected{{end}} value="known">Known</option>
+                  <option {{if eq .Tier "friend"}}selected{{end}} value="friend">Friend</option>
+                  <option {{if eq .Tier "close"}}selected{{end}} value="close">Close</option>
+                </select>
+              </label>
+              <label>Circles, separated by commas
+                <input class="input" name="circles" value="{{joinStrings .Circles ", "}}" placeholder="family, book-club">
+              </label>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm btn-primary" name="action" value="edit">Preview changes</button>
+              <button class="btn btn-sm" name="action" value="remove">Remove…</button>
+              <button class="btn btn-sm btn-danger" name="action" value="block">Block…</button>
+            </div>
+          </form>
+        </details>
       {{end}}
     {{end}}
   </div>
+
+  {{if .Blocked}}
+  <div class="card">
+    <h4>Blocked identities</h4>
+    <p class="muted">Unblocking allows new introductions. Previous permissions stay revoked.</p>
+    {{range .Blocked}}
+      <form method="post" action="/app/connections/peers/change" class="between">
+        <input type="hidden" name="rootKey" value="{{.RootKey}}">
+        <strong>{{.Handle}}</strong>
+        <button class="btn btn-sm" name="action" value="unblock">Unblock</button>
+      </form>
+    {{end}}
+  </div>
+  {{end}}
 
   <!-- Trusted Attesters -->
   <div class="card">
@@ -202,4 +265,13 @@
     </form>
   </div>
 </div>
+{{end}}
+
+{{end}}
+
+{{define "access_list"}}
+  <details class="peer-controls" {{if .Paths}}open{{end}}>
+    <summary>{{.Label}} ({{len .Paths}})</summary>
+    {{range .Paths}}<div class="mono">{{.}}</div>{{end}}
+  </details>
 {{end}}

@@ -93,6 +93,7 @@ type SubscriptionRecord struct {
 // UpdateEvent records an incoming update/DM notification for the owner's Left Rail.
 type UpdateEvent struct {
 	ID          int64     `json:"id"`
+	LocalThread bool      `json:"localThread,omitempty"`
 	PeerHandle  string    `json:"peerHandle"`
 	PeerRootKey string    `json:"peerRootKey"`
 	DocPath     string    `json:"docPath,omitempty"`
@@ -224,6 +225,7 @@ CREATE TABLE IF NOT EXISTS assets (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS blocked_peers (root_key TEXT PRIMARY KEY,handle TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS peers (
   root_key TEXT PRIMARY KEY,
   handle TEXT NOT NULL,
@@ -285,6 +287,7 @@ CREATE TABLE IF NOT EXISTS views (
 
 CREATE TABLE IF NOT EXISTS updates (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  local_thread INTEGER NOT NULL DEFAULT 0,
   peer_handle TEXT NOT NULL,
   peer_root_key TEXT NOT NULL,
   doc_path TEXT NOT NULL DEFAULT '',
@@ -334,7 +337,17 @@ CREATE TABLE IF NOT EXISTS trusted_attesters (
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	// Idempotent column migration for existing SQLite databases created before human attestations.
+	// Older nodes distinguished incoming messages from remote pings in the summary.
+	var hasLocalThread bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('updates') WHERE name='local_thread')").Scan(&hasLocalThread); err != nil {
+		return err
+	}
+	if !hasLocalThread {
+		if _, err := s.db.Exec(`ALTER TABLE updates ADD COLUMN local_thread INTEGER NOT NULL DEFAULT 0;
+     UPDATE updates SET local_thread=1 WHERE reason='message' AND summary LIKE 'Message from %'`); err != nil {
+			return err
+		}
+	}
 	_, _ = s.db.Exec(`ALTER TABLE knocks ADD COLUMN human_attested_by_json TEXT NOT NULL DEFAULT '[]'`)
 	return nil
 }
@@ -503,9 +516,10 @@ FROM docs WHERE path = ? AND deleted = 0`, normPath).
 	}
 	doc.Metadata = json.RawMessage(metaStr)
 	var acl myucore.ACLRule
-	if err := json.Unmarshal([]byte(aclStr), &acl); err == nil {
-		doc.ACL = &acl
+	if err := json.Unmarshal([]byte(aclStr), &acl); err != nil {
+		return myucore.Doc{}, err
 	}
+	doc.ACL = &acl
 	doc.UpdatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
 	return doc, nil
 }
@@ -542,12 +556,11 @@ FROM doc_revisions WHERE path = ? ORDER BY rev DESC`, normPath)
 	return out, rows.Err()
 }
 
-// ListDocsForVisitor returns deterministically ACL-filtered docs, deleted tombstones, and monotonic cursor.
+// ListDocsForVisitor returns the current readable set. Peer sync compares these sets.
 func (s *Store) ListDocsForVisitor(
 	ctx context.Context,
 	visitor myucore.Visitor,
 	prefix string,
-	cursor int64,
 	includeBody bool,
 	now time.Time,
 ) (myucore.DocListResponse, error) {
@@ -557,52 +570,33 @@ func (s *Store) ListDocsForVisitor(
 	}
 	defaults := myucore.DefaultFolderRules()
 
-	var maxSeq int64
-	_ = s.db.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'sync_seq'`).Scan(&maxSeq)
-
+	normPrefix := strings.TrimSpace(prefix)
+	if normPrefix != "" && !strings.HasPrefix(normPrefix, "/") {
+		normPrefix = "/" + normPrefix
+	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT path, rev, sync_seq, content_type, metadata_json, body, acl_json, deleted, updated_at
-FROM docs WHERE sync_seq > ? ORDER BY path ASC`, cursor)
+SELECT path, rev, content_type, metadata_json, CASE WHEN ? THEN body ELSE '' END, acl_json, updated_at
+FROM docs WHERE deleted=0 AND instr(path,?)=1 ORDER BY path`, includeBody, normPrefix)
 	if err != nil {
 		return myucore.DocListResponse{}, err
 	}
 	defer rows.Close()
 
 	resp := myucore.DocListResponse{
-		Items:      []myucore.Doc{},
-		NextCursor: strconv.FormatInt(maxSeq, 10),
-	}
-
-	normPrefix := strings.TrimSpace(prefix)
-	if normPrefix != "" && !strings.HasPrefix(normPrefix, "/") {
-		normPrefix = "/" + normPrefix
+		Items: []myucore.Doc{},
 	}
 
 	for rows.Next() {
 		var p, contentType, metaStr, body, aclStr, tsStr string
-		var rev, seq int64
-		var deleted int
-		if err := rows.Scan(&p, &rev, &seq, &contentType, &metaStr, &body, &aclStr, &deleted, &tsStr); err != nil {
+		var rev int64
+		if err := rows.Scan(&p, &rev, &contentType, &metaStr, &body, &aclStr, &tsStr); err != nil {
 			return myucore.DocListResponse{}, err
 		}
-		if normPrefix != "" && !strings.HasPrefix(p, normPrefix) {
-			continue
-		}
 		var acl myucore.ACLRule
-		_ = json.Unmarshal([]byte(aclStr), &acl)
-
-		allowed := myucore.EvaluateACL(p, &acl, defaults, grants, visitor, now)
-		if deleted == 1 {
-			if cursor > 0 {
-				resp.Deleted = append(resp.Deleted, p)
-			}
-			continue
+		if err := json.Unmarshal([]byte(aclStr), &acl); err != nil {
+			return myucore.DocListResponse{}, err
 		}
-		if !allowed {
-			// If a doc's ACL was tightened since cursor, emit a tombstone so cached clients drop it.
-			if cursor > 0 {
-				resp.Deleted = append(resp.Deleted, p)
-			}
+		if !myucore.EvaluateACL(p, &acl, defaults, grants, visitor, now) {
 			continue
 		}
 
@@ -727,6 +721,14 @@ func (s *Store) UpsertPeer(ctx context.Context, peer PeerRecord) error {
 	}
 	if peer.Tier == "" {
 		peer.Tier = myucore.TierPublic
+	}
+	if !validPeerTier(peer.Tier) {
+		return errors.New("invalid peer tier")
+	}
+	if blocked, err := s.IsBlocked(ctx, peer.RootKey); err != nil {
+		return err
+	} else if blocked {
+		return errors.New("unblock this peer first")
 	}
 	circlesBytes, _ := json.Marshal(peer.Circles)
 	if peer.Circles == nil {
@@ -899,6 +901,9 @@ func (s *Store) CreateInvite(ctx context.Context, tier myucore.Tier, circles []s
 	if tier == "" {
 		tier = myucore.TierKnown
 	}
+	if !validPeerTier(tier) {
+		return InviteRecord{}, errors.New("invalid invite tier")
+	}
 	circlesBytes, _ := json.Marshal(circles)
 	if circles == nil {
 		circlesBytes = []byte("[]")
@@ -945,6 +950,9 @@ FROM invites WHERE token = ?`, token).
 		}
 	}
 	rec.Tier = myucore.Tier(tierStr)
+	if !validPeerTier(rec.Tier) {
+		return InviteRecord{}, errors.New("invalid invite tier")
+	}
 	_ = json.Unmarshal([]byte(circlesStr), &rec.Circles)
 	rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdStr)
 
@@ -1051,7 +1059,16 @@ SELECT id, root_key, handle, endpoint, note, vouched_by_json, human_attested_by_
 	_ = json.Unmarshal([]byte(attestedStr), &k.HumanAttestedBy)
 	k.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
 
-	if _, err := s.db.ExecContext(ctx, `UPDATE knocks SET status = ? WHERE id = ?`, status, id); err != nil {
+	if status != "ignored" && (status != "approved" || (tier != "" && !validPeerTier(tier))) {
+		return KnockRecord{}, errors.New("invalid decision or tier")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE knocks SET status=? WHERE id=? AND status='pending'`, status, id)
+	if err == nil {
+		if n, _ := result.RowsAffected(); n != 1 {
+			return KnockRecord{}, errors.New("knock already resolved")
+		}
+	}
+	if err != nil {
 		return KnockRecord{}, err
 	}
 	k.Status = status
@@ -1074,7 +1091,7 @@ SELECT id, root_key, handle, endpoint, note, vouched_by_json, human_attested_by_
 	return k, nil
 }
 
-// UpsertSubscription subscribes a peer to targeted data-free pings for a path prefix.
+// UpsertSubscription subscribes a peer to targeted pings for a path prefix.
 func (s *Store) UpsertSubscription(ctx context.Context, sub SubscriptionRecord) error {
 	if sub.RootKey == "" || sub.Endpoint == "" || sub.Prefix == "" {
 		return errors.New("subscription rootKey, endpoint, and prefix required")
@@ -1117,7 +1134,7 @@ func (s *Store) ListSubscribersForPath(ctx context.Context, docPath string) ([]S
 		if err := rows.Scan(&sub.RootKey, &sub.Handle, &sub.Endpoint, &sub.Prefix, &tsStr); err != nil {
 			return nil, err
 		}
-		if strings.HasPrefix(docPath, sub.Prefix) {
+		if sub.Prefix == "/" || docPath == sub.Prefix || strings.HasPrefix(docPath, strings.TrimSuffix(sub.Prefix, "/")+"/") {
 			if _, ok := seen[sub.RootKey]; !ok {
 				seen[sub.RootKey] = struct{}{}
 				sub.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)
@@ -1185,9 +1202,16 @@ func (s *Store) GetView(ctx context.Context, viewPath string) (myucore.ViewRespo
 func (s *Store) RecordUpdate(ctx context.Context, ev UpdateEvent) error {
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO updates (peer_handle, peer_root_key, doc_path, reason, summary, created_at)
-VALUES (?, ?, ?, ?, ?, ?)`, strings.ToLower(ev.PeerHandle), ev.PeerRootKey, ev.DocPath, ev.Reason, ev.Summary, nowStr)
+INSERT INTO updates (peer_handle, peer_root_key, doc_path, reason, summary, created_at,local_thread)
+VALUES (?, ?, ?, ?, ?, ?,?)`, strings.ToLower(ev.PeerHandle), ev.PeerRootKey, ev.DocPath, ev.Reason, ev.Summary, nowStr, ev.LocalThread)
 	return err
+}
+
+// GetUpdate uses the stored origin and sender, never a client-supplied endpoint.
+func (s *Store) GetUpdate(ctx context.Context, id int64) (UpdateEvent, error) {
+	var ev UpdateEvent
+	err := s.db.QueryRowContext(ctx, `SELECT id,peer_handle,peer_root_key,doc_path,reason,summary,local_thread FROM updates WHERE id=?`, id).Scan(&ev.ID, &ev.PeerHandle, &ev.PeerRootKey, &ev.DocPath, &ev.Reason, &ev.Summary, &ev.LocalThread)
+	return ev, err
 }
 
 // ListUpdates returns recent update events newest first.
@@ -1196,7 +1220,7 @@ func (s *Store) ListUpdates(ctx context.Context, limit int) ([]UpdateEvent, erro
 		limit = 50
 	}
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, peer_handle, peer_root_key, doc_path, reason, summary, created_at
+SELECT id, peer_handle, peer_root_key, doc_path, reason, summary, created_at,local_thread
 FROM updates ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -1206,7 +1230,7 @@ FROM updates ORDER BY id DESC LIMIT ?`, limit)
 	for rows.Next() {
 		var ev UpdateEvent
 		var tsStr string
-		if err := rows.Scan(&ev.ID, &ev.PeerHandle, &ev.PeerRootKey, &ev.DocPath, &ev.Reason, &ev.Summary, &tsStr); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.PeerHandle, &ev.PeerRootKey, &ev.DocPath, &ev.Reason, &ev.Summary, &tsStr, &ev.LocalThread); err != nil {
 			return nil, err
 		}
 		ev.CreatedAt, _ = time.Parse(time.RFC3339Nano, tsStr)

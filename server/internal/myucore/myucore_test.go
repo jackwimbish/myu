@@ -215,8 +215,8 @@ func TestCryptoGoldenVectors(t *testing.T) {
 	if err := VerifyDeviceCert(vec.RootKey, dk, checkTime); err != nil {
 		t.Fatalf("VerifyDeviceCert: %v", err)
 	}
-	if !DeviceHasScope(dk, ScopeOwnerAdmin) {
-		t.Fatalf("expected unscoped device cert to default to owner:admin")
+	if DeviceHasScope(dk, ScopeOwnerAdmin) || DeviceHasScope(dk, ScopePeerVisit) {
+		t.Fatal("unscoped certificate must have no authority")
 	}
 
 	// Verify scoped device delegation cert + tamper rejection.

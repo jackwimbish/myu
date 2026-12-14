@@ -181,7 +181,7 @@ func (s *Server) tools() []toolDefinition {
 				"properties": map[string]any{
 					"handle":      map[string]any{"type": "string"},
 					"prefix":      map[string]any{"type": "string", "description": "Optional path prefix filter (e.g. /posts)"},
-					"cursor":      map[string]any{"type": "string", "description": "Optional monotonic sync cursor"},
+					"cursor":      map[string]any{"type": "string", "description": "Optional opaque cursor from the same visitor and prefix"},
 					"includeBody": map[string]any{"type": "boolean"},
 					"identify":    map[string]any{"type": "boolean", "description": "Sign request with this agent's scoped device key (requires peer:visit)"},
 				},

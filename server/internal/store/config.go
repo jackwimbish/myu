@@ -24,22 +24,22 @@ const (
 
 // NodeConfig holds node identity, keys, and server settings stored inside the portable data dir.
 type NodeConfig struct {
-	Handle             string                `json:"handle"`
-	Kind               string                `json:"kind"` // "person" | "service"
-	DisplayName        string                `json:"displayName"`
-	Endpoint           string                `json:"endpoint"`
-	CustodyMode        string                `json:"custodyMode"` // "custodial" | "self-sovereign"
-	RootKey            string                `json:"rootKey"`
-	RootSeed           string                `json:"rootSeed,omitempty"` // omitted if offline self-sovereign
-	HandleSig          string                `json:"handleSig"`
-	DeviceKeys         []myucore.DeviceKey   `json:"deviceKeys"`
-	Attestations       []myucore.Attestation `json:"attestations,omitempty"`
-	ServerKeyID        string                `json:"serverKeyId"`
-	ServerDeviceSeed   string                `json:"serverDeviceSeed"`
-	OwnerToken         string                `json:"ownerToken"`
-	KnockPolicy        KnockPolicy           `json:"knockPolicy"`
-	Capabilities       []myucore.Capability  `json:"capabilities,omitempty"`
-	AllowLocalHTTP     bool                  `json:"allowLocalHTTP,omitempty"`
+	Handle           string                `json:"handle"`
+	Kind             string                `json:"kind"` // "person" | "service"
+	DisplayName      string                `json:"displayName"`
+	Endpoint         string                `json:"endpoint"`
+	CustodyMode      string                `json:"custodyMode"` // "custodial" | "self-sovereign"
+	RootKey          string                `json:"rootKey"`
+	RootSeed         string                `json:"rootSeed,omitempty"` // omitted if offline self-sovereign
+	HandleSig        string                `json:"handleSig"`
+	DeviceKeys       []myucore.DeviceKey   `json:"deviceKeys"`
+	Attestations     []myucore.Attestation `json:"attestations,omitempty"`
+	ServerKeyID      string                `json:"serverKeyId"`
+	ServerDeviceSeed string                `json:"serverDeviceSeed"`
+	OwnerToken       string                `json:"ownerToken"`
+	KnockPolicy      KnockPolicy           `json:"knockPolicy"`
+	Capabilities     []myucore.Capability  `json:"capabilities,omitempty"`
+	AllowLocalHTTP   bool                  `json:"allowLocalHTTP,omitempty"`
 }
 
 // InitOptions configures first-boot initialization of a Home Node directory.
@@ -78,8 +78,32 @@ func LoadOrInitConfig(dataDir string, opts InitOptions) (*NodeConfig, error) {
 			}
 			dirty = true
 		}
+		// Only reissue the node's own legacy certificate. Other unscoped
+		// devices stay disabled until their owner explicitly enrolls them.
+		for i := range cfg.DeviceKeys {
+			dk := &cfg.DeviceKeys[i]
+			if dk.KeyID != cfg.ServerKeyID || len(dk.Scopes) != 0 || cfg.RootSeed == "" {
+				continue
+			}
+			key, err := cfg.ServerDevicePrivateKey()
+			if err != nil || myucore.EncodePublicKey(key.Public().(ed25519.PublicKey)) != dk.PublicKey {
+				return nil, errors.New("legacy server certificate does not match server key")
+			}
+			root, err := cfg.RootPrivateKey()
+			if err != nil || myucore.EncodePublicKey(root.Public().(ed25519.PublicKey)) != cfg.RootKey {
+				return nil, errors.New("legacy server certificate root mismatch")
+			}
+			if err := myucore.VerifyDeviceCert(cfg.RootKey, *dk, time.Now()); err != nil {
+				return nil, err
+			}
+			dk.Scopes = []string{myucore.ScopeOwnerAdmin}
+			myucore.SignDeviceCert(root, dk)
+			dirty = true
+		}
 		if dirty {
-			_ = SaveConfig(dataDir, &cfg)
+			if err := SaveConfig(dataDir, &cfg); err != nil {
+				return nil, err
+			}
 		}
 		return &cfg, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -120,6 +144,7 @@ func LoadOrInitConfig(dataDir string, opts InitOptions) (*NodeConfig, error) {
 	rootKeyStr := myucore.EncodePublicKey(rootPub)
 	dk := myucore.DeviceKey{
 		KeyID:     "node-1",
+		Scopes:    []string{myucore.ScopeOwnerAdmin},
 		PublicKey: myucore.EncodePublicKey(srvPub),
 		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	}
@@ -163,6 +188,13 @@ func SaveConfig(dataDir string, cfg *NodeConfig) error {
 
 // Manifest builds the public /.well-known/myu.json manifest from NodeConfig.
 func (c NodeConfig) Manifest() myucore.Manifest {
+	// Older peers interpret a missing scope list as full delegation.
+	keys := make([]myucore.DeviceKey, 0, len(c.DeviceKeys))
+	for _, key := range c.DeviceKeys {
+		if len(myucore.EffectiveScopes(key.Scopes)) > 0 {
+			keys = append(keys, key)
+		}
+	}
 	return myucore.Manifest{
 		MyuVersion:   myucore.ProtocolVersion,
 		Handle:       c.Handle,
@@ -171,7 +203,7 @@ func (c NodeConfig) Manifest() myucore.Manifest {
 		RootKey:      c.RootKey,
 		HandleSig:    c.HandleSig,
 		Endpoint:     c.Endpoint,
-		DeviceKeys:   c.DeviceKeys,
+		DeviceKeys:   keys,
 		Attestations: c.Attestations,
 		Capabilities: c.Capabilities,
 	}

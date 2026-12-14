@@ -345,3 +345,8 @@ a:hover { text-decoration: underline; }
   .viewport { padding: 18px 16px 48px; overflow: visible; }
   .steward-drawer { width: 100%; height: auto; border-left: none; border-top: 1px solid var(--border); }
 }
+
+.peer-controls { margin: 10px 0 18px; overflow-wrap: anywhere; }
+.peer-controls summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.peer-controls .row { margin-top: 12px; flex-wrap: wrap; }
+.peer-controls .mono { padding: 4px 0; font-size: 13px; }

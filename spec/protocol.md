@@ -58,7 +58,7 @@ myu-device-v1
 [scopes:<comma-separated-sorted-lowercase-scopes>]
 ```
 
-- The 7th line (`scopes:...`) is included if and only if the certificate specifies one or more `scopes`. When omitted, the certificate defaults to `["owner:admin"]` (full owner & peer authority).
+- The 7th line (`scopes:...`) is included if and only if the certificate specifies one or more `scopes`. New enrollments MUST specify at least one recognized scope and MUST reject unknown scopes. Legacy six-line signatures can still be verified for compatibility, but an absent or empty scope list confers **no authority**. Administrative authority requires an explicit `owner:admin` scope.
 - Because `scopes` are covered by `rootSig`, tampering with or stripping `scopes` from a manifest invalidates the signature.
 - Standard scope identifiers:
   - `owner:admin` — Full Home Node owner control (mutations, approvals, device management, archive export) and external peer visits (implies all scopes).
@@ -149,6 +149,16 @@ Evaluation order for visitor `V` (with `tier`, `circles[]`, `rootKey`) requestin
 5. If `acl.minTier` is set and `V.tier >= acl.minTier` → **ALLOW**.
 6. If `acl.circles` intersects `V.circles` → **ALLOW**.
 7. Otherwise → **DENY**.
+
+### 4.1 Changes in visibility and notifications
+
+A node MAY block a peer by root key. The reference Home Node rejects signed requests from blocked identities before evaluating read or interaction permissions. Public anonymous reads remain available.
+
+For `GET /myu/docs`, an initial response contains the current visible `items` and an opaque `nextCursor`. Use that value as `cursor` on the next request for the same visitor and prefix.
+
+- Incremental responses MUST include newly readable and revised items. A path in `deleted[]` MUST have been visible in the cursor's listing and be absent from the current visible set. A change in effective permission counts even when no document was edited.
+- A server unable to reconstruct the baseline MUST return HTTP 410. The client must then request a full listing and replace its prior state. The reference server keeps a bounded in-memory history, so eviction and restarts can require this reset.
+- A subscription expresses interest in a path. It grants no access. Before sending a path in a notification, the sender MUST verify the recipient's identity and current read permission. The reference server omits paths from deletion pings and checks the deleted document's last ACL.
 
 ## 5. Peer Node Protocol CORS (Required for Web Clients)
 

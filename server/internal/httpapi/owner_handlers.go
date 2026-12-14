@@ -39,7 +39,7 @@ func (s *Server) handleOwnerListDocs(w http.ResponseWriter, r *http.Request) {
 	owner := myucore.Visitor{IsOwner: true, Tier: myucore.TierOwner}
 	prefix := r.URL.Query().Get("prefix")
 	includeBody := r.URL.Query().Get("includeBody") == "true"
-	resp, err := s.Store.ListDocsForVisitor(r.Context(), owner, prefix, 0, includeBody, time.Now().UTC())
+	resp, err := s.Store.ListDocsForVisitor(r.Context(), owner, prefix, includeBody, time.Now().UTC())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -88,7 +88,7 @@ func (s *Server) handleOwnerPutDoc(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	// Fire targeted data-free pings to peers subscribed to this path prefix.
+	// Fire targeted pings to peers subscribed to this path prefix.
 	s.NotifySubscribers(r.Context(), doc.Path, "updated")
 	s.PublishEvent("doc_changed", "Updated "+doc.Path, s.Store.Config().Handle, doc.Path)
 	writeJSON(w, http.StatusOK, doc)
@@ -393,7 +393,7 @@ func (s *Server) handleOwnerPreviewAs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	docs, err := s.Store.ListDocsForVisitor(r.Context(), visitor, "", 0, false, now)
+	docs, err := s.Store.ListDocsForVisitor(r.Context(), visitor, "", false, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

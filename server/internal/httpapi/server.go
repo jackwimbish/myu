@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"myu/server/internal/myucore"
@@ -29,6 +30,7 @@ type ActionHandler func(w http.ResponseWriter, r *http.Request, visitor myucore.
 
 // Server serves both the 5-endpoint Peer Node Protocol, Public HTML fallback, embedded Web Client (/app), and Home-Node Owner API.
 type Server struct {
+	threadMu     sync.Mutex
 	Store        *store.Store
 	Resolver     *myucore.ManifestResolver
 	Nonces       *myucore.NonceCache
@@ -36,6 +38,7 @@ type Server struct {
 	Steward      StewardAPI
 	WebUI        http.Handler
 	Actions      map[string]ActionHandler
+	syncState    syncCache
 	loginLimiter *loginRateLimiter
 	challenges   *webauthnChallengeStore
 	mux          *http.ServeMux
@@ -62,6 +65,9 @@ func NewServer(st *store.Store, resolver *myucore.ManifestResolver) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/myu/") || strings.HasPrefix(r.URL.Path, "/owner/") {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
@@ -244,6 +250,11 @@ func (s *Server) authenticateVisitor(r *http.Request, body []byte) (myucore.Visi
 	}
 
 	if m.RootKey == cfg.RootKey {
+		// Only the owner API checks individual owner scopes. Do not let
+		// a delegated key use peer routes as an unrestricted local owner.
+		if !strings.HasPrefix(r.URL.Path, "/owner/") && !myucore.DeviceHasScope(dk, myucore.ScopeOwnerAdmin) {
+			return myucore.Visitor{}, errors.New("local owner access requires owner:admin on peer routes")
+		}
 		return myucore.Visitor{
 			Handle:       m.Handle,
 			RootKey:      m.RootKey,
@@ -268,7 +279,12 @@ func (s *Server) authenticateVisitor(r *http.Request, body []byte) (myucore.Visi
 		Tier:         myucore.TierPublic,
 		DeviceScopes: myucore.EffectiveScopes(dk.Scopes),
 	}
-	if peer, ok, err := s.Store.GetPeer(r.Context(), m.RootKey); err == nil && ok {
+	if blocked, err := s.Store.IsBlocked(r.Context(), m.RootKey); err != nil || blocked {
+		return myucore.Visitor{}, errors.New("peer access denied")
+	}
+	if peer, ok, err := s.Store.GetPeer(r.Context(), m.RootKey); err != nil {
+		return myucore.Visitor{}, err
+	} else if ok {
 		v.Tier = peer.Tier
 		v.Circles = peer.Circles
 	}
@@ -336,7 +352,11 @@ func (s *Server) SendSignedInteract(ctx context.Context, targetEndpoint string, 
 	if err := myucore.SignHTTPRequest(req, cfg.Handle, cfg.ServerKeyID, priv, raw, time.Now().UTC(), ""); err != nil {
 		return err
 	}
-	resp, err := s.Resolver.Client().Do(req)
+	// A signed interaction (including a reply or notification) belongs
+	// only to the resolved endpoint.
+	client := *s.Resolver.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -347,22 +367,36 @@ func (s *Server) SendSignedInteract(ctx context.Context, targetEndpoint string, 
 	return nil
 }
 
-// NotifySubscribers fires lightweight data-free pings to peers subscribed to docPath.
+// DisconnectPeer serializes removal with thread writes, so an in-flight
+// message cannot restore a revoked participant from an older ACL.
+func (s *Server) DisconnectPeer(ctx context.Context, root string, block bool) error {
+	s.threadMu.Lock()
+	defer s.threadMu.Unlock()
+	return s.Store.Disconnect(ctx, root, block)
+}
+
+// NotifySubscribers sends change notices only to authorized subscribers.
 func (s *Server) NotifySubscribers(ctx context.Context, docPath, reason string) {
 	subs, err := s.Store.ListSubscribersForPath(ctx, docPath)
 	if err != nil || len(subs) == 0 {
 		return
 	}
 	for _, sub := range subs {
-		sub := sub
+		if !s.Store.CanNotify(ctx, sub.RootKey, docPath, reason == "deleted", time.Now().UTC()) {
+			continue
+		}
 		go func() {
 			pingCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			_ = s.SendSignedInteract(pingCtx, sub.Endpoint, myucore.InteractRequest{
-				Type:   "ping",
-				Reason: reason,
-				Prefix: docPath,
-			})
+			m, err := s.Resolver.Resolve(pingCtx, sub.Handle)
+			if err != nil || m.RootKey != sub.RootKey || !s.Store.CanNotify(pingCtx, sub.RootKey, docPath, reason == "deleted", time.Now().UTC()) {
+				return
+			}
+			ping := myucore.InteractRequest{Type: "ping", Reason: reason, Prefix: docPath}
+			if reason == "deleted" {
+				ping.Prefix = ""
+			}
+			_ = s.SendSignedInteract(pingCtx, m.Endpoint, ping)
 		}()
 	}
 }

@@ -130,10 +130,12 @@ func (u *UI) registerRoutes() {
 	u.mux.HandleFunc("POST /connections/knocks/resolve", u.csrfGuard(u.requireSession(u.handleResolveKnock)))
 	u.mux.HandleFunc("POST /connections/invites/create", u.csrfGuard(u.requireSession(u.handleCreateInvite)))
 	u.mux.HandleFunc("POST /connections/grants/revoke", u.csrfGuard(u.requireSession(u.handleRevokeGrant)))
+	u.mux.HandleFunc("POST /connections/peers/change", u.csrfGuard(u.requireSession(u.handlePeerChange)))
 	u.mux.HandleFunc("POST /connections/peers/attest", u.csrfGuard(u.requireSession(u.handleAttestPeer)))
 	u.mux.HandleFunc("POST /connections/attesters/add", u.csrfGuard(u.requireSession(u.handleAddAttester)))
 	u.mux.HandleFunc("POST /connections/attesters/remove", u.csrfGuard(u.requireSession(u.handleRemoveAttester)))
 
+	u.mux.HandleFunc("POST /updates/{id}/open", u.csrfGuard(u.requireSession(u.handleOpenUpdate)))
 	u.mux.HandleFunc("GET /updates", u.requireSession(u.handleUpdates))
 
 	u.mux.HandleFunc("GET /settings", u.requireSession(u.handleSettings))
@@ -259,6 +261,7 @@ type PageData struct {
 	InitialModal     *ModalData
 
 	// Browse tab
+	OfferMessage           bool
 	Manifest               *myucore.Manifest
 	HumanAttestation       store.HumanAttestationSummary
 	View                   *myucore.ViewResponse
@@ -284,6 +287,8 @@ type PageData struct {
 	Revisions      []myucore.Doc
 
 	// Connections tab
+	Review           *peerReview
+	Blocked          []store.PeerRecord
 	Peers            []store.PeerRecord
 	Knocks           []store.KnockRecord
 	Grants           []myucore.ScopedGrant
@@ -477,6 +482,12 @@ func (u *UI) handleBrowse(w http.ResponseWriter, r *http.Request, sess store.Bro
 			data.HumanAttestation = u.srv.Store.EvaluateHumanAttestations(r.Context(), manifest.RootKey, manifest.Attestations, time.Now().UTC())
 			data.View = &view
 			data.Identified = isID
+			data.OfferMessage = isID && manifest.Handle != data.HomeHandle && myucore.NormalizeNodeKind(manifest.Kind) == myucore.NodeKindPerson
+			for _, block := range view.Blocks {
+				if block.Type == "Chat" {
+					data.OfferMessage = false
+				}
+			}
 			data.PageTitle = manifest.Handle
 
 			grants, _ := u.srv.Store.ListGrants(r.Context())
@@ -546,7 +557,7 @@ func (u *UI) handleInteract(w http.ResponseWriter, r *http.Request, _ store.Brow
 		if text == "" {
 			return
 		}
-		payload = map[string]any{"type": "message", "text": text}
+		payload = map[string]any{"type": "message", "text": text, "threadId": r.PostFormValue("threadId")}
 	case "action":
 		action := strings.TrimSpace(r.FormValue("action"))
 		var input any = map[string]any{}
@@ -571,6 +582,14 @@ func (u *UI) handleInteract(w http.ResponseWriter, r *http.Request, _ store.Brow
 		out = strings.Join(chunks, "\n")
 	}
 	if kind == "message" {
+		var sent struct {
+			ThreadID string `json:"threadId"`
+		}
+		if status >= 200 && status < 300 && json.Unmarshal([]byte(body), &sent) == nil && sent.ThreadID != "" {
+			w.Header().Set("X-Myu-Thread", url.QueryEscape(sent.ThreadID))
+			fmt.Fprintf(w, `<div class="diff-box">You: %s</div>`, template.HTMLEscapeString(r.PostFormValue("text")))
+			return
+		}
 		userText := template.HTMLEscapeString(strings.TrimSpace(r.FormValue("text")))
 		fmt.Fprintf(w, `<div class="diff-box">You: %s</div><div class="diff-box">Node (%d): %s</div>`, userText, status, template.HTMLEscapeString(out))
 		return
@@ -715,7 +734,7 @@ func (u *UI) populateMyNode(ctx context.Context, data *PageData, as, editPath st
 	data.Peers = peers
 
 	ownerVis := myucore.Visitor{IsOwner: true, Tier: myucore.TierOwner}
-	allDocs, _ := u.srv.Store.ListDocsForVisitor(ctx, ownerVis, "", 0, true, time.Now().UTC())
+	allDocs, _ := u.srv.Store.ListDocsForVisitor(ctx, ownerVis, "", true, time.Now().UTC())
 	data.Docs = allDocs.Items
 
 	vis, err := u.srv.ResolvePreviewVisitor(ctx, as)
@@ -733,7 +752,7 @@ func (u *UI) populateMyNode(ctx context.Context, data *PageData, as, editPath st
 			Identified: true,
 		}
 	}
-	if pDocs, err := u.srv.Store.ListDocsForVisitor(ctx, vis, "", 0, false, time.Now().UTC()); err == nil {
+	if pDocs, err := u.srv.Store.ListDocsForVisitor(ctx, vis, "", false, time.Now().UTC()); err == nil {
 		data.PreviewDocs = pDocs.Items
 	}
 
@@ -749,9 +768,7 @@ func (u *UI) populateMyNode(ctx context.Context, data *PageData, as, editPath st
 			return
 		}
 	}
-	data.EditPath = "/posts/hello.md"
-	data.EditBody = "# Hello from myu\n\nPrivate by default, progressive by design."
-	data.EditTier = "public"
+	data.EditTier = "owner"
 }
 
 func (u *UI) handleMyNode(w http.ResponseWriter, r *http.Request, sess store.BrowserSession) {
@@ -782,14 +799,13 @@ func (u *UI) handleSaveDoc(w http.ResponseWriter, r *http.Request, sess store.Br
 	body := r.FormValue("body")
 	minTier := myucore.Tier(strings.TrimSpace(r.FormValue("minTier")))
 	if minTier == "" {
-		minTier = myucore.TierPublic
+		minTier = myucore.TierOwner
 	}
-	var circles []string
-	for _, c := range strings.Split(r.FormValue("circles"), ",") {
-		if trimmed := strings.TrimSpace(c); trimmed != "" {
-			circles = append(circles, trimmed)
-		}
+	if _, ok := myucore.TierRank(minTier); !ok {
+		http.Error(w, "Invalid tier", 400)
+		return
 	}
+	circles := parseCircles(r.FormValue("circles"))
 	ct := "text/markdown"
 	if strings.HasSuffix(docPath, ".json") {
 		ct = "application/json"
@@ -837,6 +853,7 @@ func (u *UI) handleDeleteDoc(w http.ResponseWriter, r *http.Request, sess store.
 
 func (u *UI) populateConnections(ctx context.Context, data *PageData) {
 	data.Peers, _ = u.srv.Store.ListPeers(ctx)
+	data.Blocked, _ = u.srv.Store.BlockedPeers(ctx)
 	data.Knocks, _ = u.srv.Store.ListKnocks(ctx)
 	data.Grants, _ = u.srv.Store.ListGrants(ctx)
 	data.TrustedAttesters, _ = u.srv.Store.ListTrustedAttesters(ctx)
@@ -1109,10 +1126,12 @@ func (u *UI) handleEnrollDevice(w http.ResponseWriter, r *http.Request, sess sto
 	_ = r.ParseForm()
 	keyID := strings.TrimSpace(r.FormValue("keyId"))
 	pubKey := strings.TrimSpace(r.FormValue("publicKey"))
-	scopes := r.Form["scopes"]
+	scopes, scopeErr := myucore.ValidateScopes(r.PostForm["scopes"])
 	data := u.basePage(r.Context(), sess, "settings", "Passkeys & Keys")
 	if keyID == "" || pubKey == "" {
 		data.Error = "keyId and publicKey are required"
+	} else if scopeErr != nil {
+		data.Error = scopeErr.Error()
 	} else if _, err := myucore.DecodePublicKey(pubKey); err != nil {
 		data.Error = "invalid ed25519 public key: " + err.Error()
 	} else {
@@ -1125,7 +1144,7 @@ func (u *UI) handleEnrollDevice(w http.ResponseWriter, r *http.Request, sess sto
 				KeyID:     keyID,
 				PublicKey: pubKey,
 				CreatedAt: time.Now().UTC().Format(time.RFC3339),
-				Scopes:    myucore.NormalizeScopes(scopes),
+				Scopes:    scopes,
 			}
 			myucore.SignDeviceCert(rootPriv, &dk)
 			replaced := false

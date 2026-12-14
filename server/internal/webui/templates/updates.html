@@ -1,32 +1,62 @@
 {{define "updates_body"}}
+<div class="between">
+  <h2>Updates</h2>
+  <a class="btn btn-sm" href="/app/updates">Refresh</a>
+</div>
 <div hx-get="/app/updates" hx-trigger="myu:updates from:body" hx-target="#main-viewport" hx-swap="innerHTML">
-  <div class="between" style="margin-bottom: 14px;">
-    <h2 style="margin: 0;">Updates &amp; Pings</h2>
-    <button
-      type="button"
-      class="btn btn-sm"
-      hx-get="/app/updates"
-      hx-target="#main-viewport"
-      hx-swap="innerHTML"
-    >Refresh</button>
-  </div>
-
-  {{if not .Updates}}
-    <div class="card"><p class="muted" style="margin: 0;">No updates or pings received yet.</p></div>
-  {{else}}
-    {{range .Updates}}
-      <div class="card">
-        <div class="between">
-          <div>
-            <strong class="mono">{{.PeerHandle}}</strong>
-            <span class="badge badge-blue" style="margin-left: 6px;">{{.Reason}}</span>
-          </div>
-          <span class="muted">{{formatTime .CreatedAt}}</span>
+  {{range .Updates}}
+    <article class="card">
+      <div class="between">
+        <div>
+          <strong class="mono">{{.PeerHandle}}</strong>
+          <span class="badge badge-blue">{{.Reason}}</span>
         </div>
-        <p style="margin: 6px 0 0;">{{.Summary}}</p>
-        {{if .DocPath}}<div class="muted mono" style="margin-top: 4px;">{{.DocPath}}</div>{{end}}
+        <span class="muted">{{formatTime .CreatedAt}}</span>
       </div>
-    {{end}}
+      <p>{{.Summary}}</p>
+      {{if .DocPath}}<p class="muted mono">{{.DocPath}}</p>{{end}}
+      <div class="row">
+        {{if eq .Reason "knock"}}
+          <a class="btn btn-primary btn-sm" href="/app/connections">Review introductions</a>
+        {{else if eq .Reason "attestation"}}
+          <a class="btn btn-sm" href="/app/settings">View attestations</a>
+        {{else if and .DocPath (ne .Reason "deleted")}}
+          <button class="btn btn-primary btn-sm" hx-post="/app/updates/{{.ID}}/open" hx-target="#main-viewport">
+            {{if eq .Reason "message"}}Open conversation{{else}}Read document{{end}}
+          </button>
+          {{if not .LocalThread}}<span class="muted">Opens as {{$.HomeHandle}}</span>{{end}}
+        {{end}}
+        {{if ne .PeerHandle $.HomeHandle}}<a class="btn btn-sm" href="/app/?visit={{urlquery .PeerHandle}}">Visit node</a>{{end}}
+      </div>
+    </article>
+  {{else}}
+    <div class="card muted">Messages, introductions and subscribed updates will appear here.</div>
   {{end}}
 </div>
+{{end}}
+
+{{define "update_detail"}}
+<div class="between">
+  <a class="btn btn-sm" href="/app/updates">← Updates</a>
+  <button class="btn btn-sm" hx-post="/app/updates/{{.Event.ID}}/open" hx-target="#main-viewport">Refresh</button>
+</div>
+<h3>{{.Event.PeerHandle}}</h3>
+{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+{{if .Thread}}
+  <p class="muted">Hosted by {{if .Event.LocalThread}}your Home Node{{else}}{{.Event.PeerHandle}}{{end}}</p>
+  {{range .Thread.Messages}}
+    <article class="card">
+      <div class="between"><strong>{{.Sender}}</strong><span class="muted">{{formatTime .CreatedAt}}</span></div>
+      <pre class="pre-body">{{.Text}}</pre>
+    </article>
+  {{end}}
+  {{if .CanReply}}
+    <form hx-post="/app/updates/{{.Event.ID}}/open" hx-target="#main-viewport">
+      <label>Reply to {{.Event.PeerHandle}}<textarea class="textarea" name="reply" required>{{.Draft}}</textarea></label>
+      <button class="btn btn-primary">Send reply</button>
+    </form>
+  {{else}}<p class="muted">This conversation is read-only.</p>{{end}}
+{{else if .Doc.Path}}
+  <article class="card"><h4>{{.Doc.Path}}</h4><pre class="pre-body">{{.Doc.Body}}</pre></article>
+{{end}}
 {{end}}

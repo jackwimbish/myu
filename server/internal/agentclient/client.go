@@ -38,9 +38,6 @@ func InitIdentity(filePath, handle, homeBaseURL, keyID string, scopes []string, 
 	if err != nil {
 		return IdentityFile{}, err
 	}
-	if len(normScopes) == 0 {
-		normScopes = []string{myucore.ScopePeerVisit, myucore.ScopeStewardDraft}
-	}
 	parsed, err := myucore.ParseHandle(handle, allowLocalHTTP)
 	if err != nil {
 		return IdentityFile{}, fmt.Errorf("invalid handle: %w", err)

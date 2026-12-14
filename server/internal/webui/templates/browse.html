@@ -89,6 +89,13 @@
   {{end}}
 
   {{if .View}}
+    {{if .OfferMessage}}
+      <details class="card peer-controls">
+        <summary>Message {{.Manifest.Handle}}</summary>
+        <p class="muted">This conversation will be hosted by {{.Manifest.Handle}}. Open Updates to return to it.</p>
+        {{template "chat_form" (dict "Ctx" .ViewCtx "Idx" "direct")}}
+      </details>
+    {{end}}
     {{template "render_view" .ViewCtx}}
   {{else if not .VisitError}}
     <div class="card">
@@ -192,31 +199,7 @@
   {{else if eq $b.Type "Chat"}}
     <section class="card">
       <h4>{{if $b.Heading}}{{$b.Heading}}{{else}}Conversation{{end}}</h4>
-      <div id="chat-log-{{.Idx}}" style="display: grid; gap: 6px; margin-bottom: 10px;"></div>
-      <form
-        class="row"
-        hx-post="/app/interact"
-        hx-target="#chat-log-{{.Idx}}"
-        hx-swap="beforeend"
-        hx-on::after-request="this.reset()"
-        autocomplete="off"
-      >
-        <input type="hidden" name="endpoint" value="{{$c.Endpoint}}" />
-        <input type="hidden" name="identified" value="{{if $c.Identified}}1{{else}}0{{end}}" />
-        <input type="hidden" name="kind" value="message" />
-        <input
-          class="input"
-          style="flex: 1;"
-          name="text"
-          autocomplete="off"
-          data-1p-ignore="true"
-          data-lpignore="true"
-          data-bwignore="true"
-          placeholder="Send a message..."
-          required
-        />
-        <button type="submit" class="btn btn-primary">Send</button>
-      </form>
+      {{template "chat_form" .}}
     </section>
   {{else if eq $b.Type "ActionForm"}}
     <section class="card">
@@ -259,4 +242,35 @@
       ></iframe>
     </section>
   {{end}}
+{{end}}
+
+{{define "chat_form"}}
+  {{$c := .Ctx}}
+      <div id="chat-log-{{.Idx}}" style="display: grid; gap: 6px; margin-bottom: 10px;"></div>
+      <form
+        class="row"
+        hx-post="/app/interact"
+        hx-target="#chat-log-{{.Idx}}"
+        hx-swap="beforeend"
+        hx-sync="this:drop"
+        hx-on::after-request="const id = event.detail.xhr.getResponseHeader('X-Myu-Thread'); if (id) { this.elements.threadId.value = decodeURIComponent(id.replaceAll('+','%20')); this.elements.text.value = '' }"
+        autocomplete="off"
+      >
+        <input type="hidden" name="endpoint" value="{{$c.Endpoint}}" />
+        <input type="hidden" name="identified" value="{{if $c.Identified}}1{{else}}0{{end}}" />
+        <input type="hidden" name="kind" value="message" />
+        <input type="hidden" name="threadId" />
+        <input
+          class="input"
+          style="flex: 1;"
+          name="text"
+          autocomplete="off"
+          data-1p-ignore="true"
+          data-lpignore="true"
+          data-bwignore="true"
+          placeholder="Send a message..."
+          required
+        />
+        <button type="submit" class="btn btn-primary">Send</button>
+      </form>
 {{end}}

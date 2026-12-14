@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,39 +32,6 @@ func (s *Server) handleHostedManifest(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	writeJSON(w, http.StatusOK, cfg.Manifest())
-}
-
-func (s *Server) handleListDocs(w http.ResponseWriter, r *http.Request) {
-	visitor, err := s.authenticateVisitor(r, nil)
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, err.Error())
-		return
-	}
-
-	prefix := r.URL.Query().Get("prefix")
-	includeBody := r.URL.Query().Get("includeBody") == "true"
-	var cursor int64
-	if rawCursor := r.URL.Query().Get("cursor"); rawCursor != "" {
-		cursor, err = strconv.ParseInt(rawCursor, 10, 64)
-		if err != nil || cursor < 0 {
-			writeError(w, http.StatusBadRequest, "invalid cursor")
-			return
-		}
-	}
-
-	resp, err := s.Store.ListDocsForVisitor(r.Context(), visitor, prefix, cursor, includeBody, time.Now().UTC())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to list docs")
-		return
-	}
-
-	etag := fmt.Sprintf(`W/"seq-%s-%s"`, resp.NextCursor, visitor.Tier)
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
-	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleGetDoc(w http.ResponseWriter, r *http.Request) {
@@ -166,7 +136,7 @@ func (s *Server) buildFilteredView(ctx context.Context, viewPath string, visitor
 
 		// Hydrate Feed blocks deterministically without leaking unauthorized paths.
 		if b.Type == "Feed" && b.Source != "" {
-			list, err := s.Store.ListDocsForVisitor(ctx, visitor, b.Source, 0, true, now)
+			list, err := s.Store.ListDocsForVisitor(ctx, visitor, b.Source, true, now)
 			if err != nil {
 				return myucore.ViewResponse{}, err
 			}
@@ -183,8 +153,15 @@ func (s *Server) buildFilteredView(ctx context.Context, viewPath string, visitor
 
 		// Hydrate NodeLinks blocks with per-entry tier/circle filtering from /links.json.
 		if b.Type == "NodeLinks" && b.Source != "" {
-			doc, err := s.Store.GetDocRaw(ctx, b.Source, 0)
-			if err == nil {
+			doc, ok, err := s.Store.GetDocForVisitor(ctx, visitor, b.Source, 0, now)
+			if err != nil {
+				return myucore.ViewResponse{}, err
+			}
+			if !ok {
+				continue
+			}
+			b.Links = nil
+			if doc.Body != "" {
 				var entries []myucore.LinkEntry
 				if json.Unmarshal([]byte(doc.Body), &entries) == nil {
 					visibleLinks := make([]myucore.LinkEntry, 0, len(entries))
@@ -431,34 +408,58 @@ func (s *Server) handleInteractMessage(w http.ResponseWriter, r *http.Request, v
 		return
 	}
 
+	out, status, err := s.appendMessage(r.Context(), visitor, req, "")
+	if err != nil {
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, status, out)
+}
+
+// ReplyLocal appends only to an existing thread with the expected participant.
+func (s *Server) ReplyLocal(ctx context.Context, threadID, peer, text string) error {
+	if peer == "" || threadID == "" || strings.TrimSpace(text) == "" {
+		return errors.New("missing thread, peer, or message")
+	}
+	cfg := s.Store.Config()
+	_, _, err := s.appendMessage(ctx, myucore.Visitor{IsOwner: true, RootKey: cfg.RootKey, Handle: cfg.Handle}, myucore.InteractRequest{ThreadID: threadID, Text: text}, peer)
+	return err
+}
+
+func (s *Server) appendMessage(ctx context.Context, visitor myucore.Visitor, req myucore.InteractRequest, expectedPeer string) (map[string]any, int, error) {
+	s.threadMu.Lock()
+	defer s.threadMu.Unlock()
+	// A peer may have been removed while waiting on another write.
+	if !visitor.IsOwner {
+		peer, ok, err := s.Store.GetPeer(ctx, visitor.RootKey)
+		if err != nil || !ok || peer.Tier == myucore.TierPublic {
+			return nil, http.StatusForbidden, errors.New("connection required")
+		}
+	}
 	threadID := strings.TrimSpace(req.ThreadID)
 	if threadID == "" {
 		tok, _ := myucore.RandomToken(8)
 		threadID = "thr_" + tok
 	}
 	if strings.ContainsAny(threadID, "/\\.") {
-		writeError(w, http.StatusBadRequest, "invalid threadId")
-		return
+		return nil, 400, fmt.Errorf("invalid threadId")
 	}
 	threadPath := "/threads/" + threadID + ".json"
 
 	var thread ThreadDoc
 	var allowRootKeys []string
-	existing, ok, err := s.Store.GetDocForVisitor(r.Context(), visitor, threadPath, 0, time.Now().UTC())
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to load thread")
-		return
-	}
-	if ok {
-		_ = json.Unmarshal([]byte(existing.Body), &thread)
-		if rawDoc, rErr := s.Store.GetDocRaw(r.Context(), threadPath, 0); rErr == nil && rawDoc.ACL != nil {
-			allowRootKeys = rawDoc.ACL.AllowRootKeys
+	existing, err := s.Store.GetDocRaw(ctx, threadPath, 0)
+	if err == nil {
+		if existing.ACL == nil || json.Unmarshal([]byte(existing.Body), &thread) != nil || thread.ThreadID != threadID {
+			return nil, 403, fmt.Errorf("unavailable thread")
+		}
+		allowRootKeys = existing.ACL.AllowRootKeys
+		if (!visitor.IsOwner && !slices.Contains(allowRootKeys, visitor.RootKey)) || (expectedPeer != "" && !slices.Contains(allowRootKeys, expectedPeer)) {
+			return nil, 403, fmt.Errorf("not a participant of this thread")
 		}
 	} else {
-		// Ensure caller isn't overwriting another participant's private thread.
-		if _, rErr := s.Store.GetDocRaw(r.Context(), threadPath, 0); rErr == nil {
-			writeError(w, http.StatusForbidden, "not a participant of this thread")
-			return
+		if !errors.Is(err, sql.ErrNoRows) || expectedPeer != "" {
+			return nil, 404, fmt.Errorf("thread unavailable")
 		}
 		thread = ThreadDoc{
 			ThreadID:     threadID,
@@ -484,40 +485,42 @@ func (s *Server) handleInteractMessage(w http.ResponseWriter, r *http.Request, v
 		MinTier:       myucore.TierOwner,
 		AllowRootKeys: allowRootKeys,
 	}
-	doc, err := s.Store.PutDoc(r.Context(), threadPath, "application/json", json.RawMessage(`{"kind":"thread"}`), string(threadJSON), acl)
+	doc, err := s.Store.PutDoc(ctx, threadPath, "application/json", json.RawMessage(`{"kind":"thread"}`), string(threadJSON), acl)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to save message")
-		return
+		return nil, 500, fmt.Errorf("failed to save message")
 	}
 
 	// Auto-subscribe external thread participant so owner replies trigger instant pings.
 	if !visitor.IsOwner && visitor.Endpoint != "" {
-		_ = s.Store.UpsertSubscription(r.Context(), store.SubscriptionRecord{
+		_ = s.Store.UpsertSubscription(ctx, store.SubscriptionRecord{
 			RootKey:  visitor.RootKey,
 			Handle:   visitor.Handle,
 			Endpoint: visitor.Endpoint,
 			Prefix:   threadPath,
 		})
 	}
-	msgSummary := fmt.Sprintf("Message from %s in %s", visitor.Handle, threadID)
-	_ = s.Store.RecordUpdate(r.Context(), store.UpdateEvent{
-		PeerHandle:  visitor.Handle,
-		PeerRootKey: visitor.RootKey,
-		DocPath:     threadPath,
-		Reason:      "message",
-		Summary:     msgSummary,
-	})
-	s.PublishEvent("message", msgSummary, visitor.Handle, threadID)
+	if !visitor.IsOwner {
+		msgSummary := fmt.Sprintf("Message from %s in %s", visitor.Handle, threadID)
+		_ = s.Store.RecordUpdate(ctx, store.UpdateEvent{
+			PeerHandle:  visitor.Handle,
+			PeerRootKey: visitor.RootKey,
+			DocPath:     threadPath,
+			Reason:      "message",
+			LocalThread: true,
+			Summary:     msgSummary,
+		})
+		s.PublishEvent("message", msgSummary, visitor.Handle, threadID)
+	}
 
 	// Notify other subscribed participants (e.g., when owner replies to Bob's thread).
-	s.NotifySubscribers(r.Context(), threadPath, "message")
+	s.NotifySubscribers(ctx, threadPath, "message")
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"threadId": threadID,
 		"path":     doc.Path,
 		"rev":      doc.Rev,
 		"message":  msg,
-	})
+	}, http.StatusOK, nil
 }
 
 func (s *Server) handleInteractSubscribe(w http.ResponseWriter, r *http.Request, visitor myucore.Visitor, req myucore.InteractRequest) {

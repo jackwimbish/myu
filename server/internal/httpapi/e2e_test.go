@@ -343,15 +343,14 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 			t.Fatalf("subscribe status %d", subResp.StatusCode)
 		}
 
-		// Initial sync cursor.
+		// Only a listing that included the post can receive its tombstone.
+		putResp := doOwner(t, client, aliceStore, http.MethodPut, "https://alice.dev/owner/docs/posts/temp.md", []byte(`{"body":"ephemeral","acl":{"minTier":"friend"}}`))
+		putResp.Body.Close()
 		sync1 := doSigned(t, client, bobStore, http.MethodGet, "https://alice.dev/myu/docs?prefix=/posts", nil, nil)
 		var list1 myucore.DocListResponse
 		_ = json.NewDecoder(sync1.Body).Decode(&list1)
 		sync1.Body.Close()
 
-		// Alice publishes a new post, then deletes it.
-		putResp := doOwner(t, client, aliceStore, http.MethodPut, "https://alice.dev/owner/docs/posts/temp.md", []byte(`{"body":"ephemeral","acl":{"minTier":"friend"}}`))
-		putResp.Body.Close()
 		delResp := doOwner(t, client, aliceStore, http.MethodDelete, "https://alice.dev/owner/docs/posts/temp.md", nil)
 		delResp.Body.Close()
 
@@ -473,6 +472,7 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 		devPub, devPriv, _ := myucore.GenerateKeypair()
 		enrollBody, _ := json.Marshal(myucore.DeviceKey{
 			KeyID:     "laptop-2",
+			Scopes:    []string{myucore.ScopePeerVisit},
 			PublicKey: myucore.EncodePublicKey(devPub),
 		})
 		enrResp := doOwner(t, client, bobStore, http.MethodPost, "https://bob.dev/owner/devices", enrollBody)

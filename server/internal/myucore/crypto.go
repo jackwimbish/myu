@@ -213,6 +213,9 @@ func NormalizeScopes(scopes []string) []string {
 // ValidateScopes verifies every scope is one of the known standard scopes.
 func ValidateScopes(scopes []string) ([]string, error) {
 	norm := NormalizeScopes(scopes)
+	if len(norm) == 0 {
+		return nil, errors.New("choose at least one device scope")
+	}
 	for _, s := range norm {
 		switch s {
 		case ScopeOwnerAdmin, ScopeOwnerRead, ScopePeerVisit, ScopeStewardDraft:
@@ -223,12 +226,9 @@ func ValidateScopes(scopes []string) ([]string, error) {
 	return norm, nil
 }
 
-// EffectiveScopes returns a device key's effective scopes (empty defaults to [owner:admin]).
+// EffectiveScopes denies all authority for unscoped or invalid certificates.
 func EffectiveScopes(scopes []string) []string {
-	norm := NormalizeScopes(scopes)
-	if len(norm) == 0 {
-		return []string{ScopeOwnerAdmin}
-	}
+	norm, _ := ValidateScopes(scopes)
 	return norm
 }
 

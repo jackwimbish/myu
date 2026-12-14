@@ -67,7 +67,7 @@ func EvaluateACL(
 			}
 			if g.ExpiresAt != "" {
 				exp, err := time.Parse(time.RFC3339, g.ExpiresAt)
-				if err != nil || now.After(exp) {
+				if err != nil || !now.Before(exp) {
 					continue
 				}
 			}

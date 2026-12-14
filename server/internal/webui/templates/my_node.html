@@ -94,7 +94,10 @@
 
 {{define "doc_editor_card"}}
 <div id="doc-editor-card" class="card">
-  <h4>Write / Edit Document</h4>
+  <div class="between">
+    <h4>Write / Edit Document</h4>
+    <button type="button" class="btn btn-sm" hx-get="/app/my-node/editor" hx-target="#doc-editor-card" hx-swap="outerHTML">New document</button>
+  </div>
   <form
     hx-post="/app/my-node/docs/save"
     hx-target="#main-viewport"
@@ -128,7 +131,7 @@
         </select>
       </label>
       <label style="flex: 1;">
-        <div class="muted">Circles (comma-separated)</div>
+        <div class="muted">Also share with circles (comma-separated)</div>
         <input
           class="input"
           name="circles"

@@ -51,7 +51,11 @@ go -C server run ./cmd/myud serve \
 - Sign in once using the `ownerToken` printed on startup (or found in `server/myu-data/config.json` when using the command above), then enroll a **Passkey** under **Passkeys & Keys**.
 - To connect the optional Steward to a model, pass `--llm-url` / `--llm-model` (or `MYU_LLM_URL`, `MYU_LLM_MODEL`, `MYU_LLM_API_KEY`).
 
-Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save Revision**. Switch **Preview As** between Public and Known to see who can read it. The editor defaults to **public** for new documents.
+Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save Revision**. Switch **Preview As** between Public and Known to see who can read it. New documents in the editor start at **owner**. Circles and explicit grants can still give others access.
+
+In **Connections & Trust**, expand **Manage access** for a connected peer. Preview changes to their tier or circles to see which documents and assets they gain, lose, and keep. Removing a connection also revokes direct access and subscriptions. Blocking rejects future signed requests from that identity. Anyone can still read public pages anonymously.
+
+To start a conversation, visit a person who has accepted you at Known or higher and choose **Identify as Me**. Use **Updates** to open a conversation, reply, or read a shared document. Opening a remote item sends a signed request to its host.
 
 ### 2. Run the Book Curator service
 
@@ -96,6 +100,11 @@ go -C server test -race -count=1 ./...
 ```
 
 ---
+
+## Upgrading an existing node
+
+- Back up the node first. On startup, a node with its root key available verifies and re-signs its own legacy server certificate with explicit admin scope. If the root key is offline, reissue that certificate with the root key before upgrading. Other unscoped keys are disabled. Re-enroll them with the permissions they need in **Passkeys & Keys**.
+- Clients should keep the opaque `nextCursor` for each visitor and prefix. If a listing returns HTTP 410, fetch it again without a cursor and replace the cached listing. This also applies to old numeric cursors and after server restarts.
 
 ## Repository Layout
 

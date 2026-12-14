@@ -430,8 +430,7 @@
       <div class="callout">
         <strong>Design requirement.</strong> Code must check permissions before disclosing information to
         visitors or AI models. This includes paths and notifications as well as document bodies. Owners should
-        see the exact proposed changes before approving wider access. Section 5.3 describes current limits
-        on update privacy.
+        see the exact proposed changes before approving wider access. Section 5.3 describes how updates follow changes in access.
       </div>
     </section>
 
@@ -497,7 +496,7 @@
       <ul>
         <li><strong>Human Browser Auth (Passkeys / WebAuthn Primary, Bootstrap Token Fallback):</strong> Human web browsers hold <strong>zero Ed25519 private keys</strong>. Owners sign into their Home Node's <code>/app/</code> via <strong>Passkeys (WebAuthn)</strong> as the primary human authentication flow, receiving a revocable <code>HttpOnly; Secure; SameSite=Strict</code> session cookie. The static <code>ownerToken</code> is retained strictly for CLI bootstrap, initial passkey enrollment, and emergency recovery—protected by strict per-IP rate limiting on <code>POST /owner/auth/login</code>.</li>
         <li><strong>Root-Signed Device Keys (Server &amp; Headless Agents):</strong> Because human laptops and phones authenticate through revocable Home-Node browser sessions, <code>deviceKeys[]</code> in <code>myu.json</code> is cleanly scoped to <strong>server keys</strong> (e.g., the Home Node's own <code>node-1</code> key used by <code>/owner/proxy/*</code>) and <strong>delegated headless agents</strong> (<code>myu-cli</code>, MCP servers, automation scripts). Each entry is a root-signed certificate (<code>{ keyId, publicKey, createdAt, expiresAt?, scopes?, rootSig }</code>).</li>
-        <li><strong>Least-Privilege Scoped Device Keys:</strong> Device certificates carry an optional root-signed <code>scopes</code> list (<code>owner:admin</code>, <code>owner:read</code>, <code>peer:visit</code>, <code>steward:draft</code>) covered by <code>rootSig</code>, allowing owners to issue narrow, revocable credentials to CLI/coding agents that can browse nodes, draft under <code>/private/*</code>, and create Steward approval proposals without authority to self-approve trust, grant, or publish changes.</li>
+        <li><strong>Least-Privilege Scoped Device Keys:</strong> New device certificates require a nonempty root-signed <code>scopes</code> list (<code>owner:admin</code>, <code>owner:read</code>, <code>peer:visit</code>, <code>steward:draft</code>) covered by <code>rootSig</code>, allowing owners to issue narrow, revocable credentials to CLI/coding agents that can browse nodes, draft under <code>/private/*</code>, and create Steward approval proposals without authority to self-approve trust, grant, or publish changes.</li>
         <li><strong>Personal-Node-First &amp; Multi-User Hosting Trust Boundary:</strong> Single-user personal nodes (e.g., 1-click personal VMs/containers on <code>exe.dev</code>, Fly.io, Railway, or a home server) are the primary recommended deployment model—your Home Node <em>is</em> your trusted computer, and routing peer visits through <code>/owner/proxy/*</code> actively improves privacy by hiding your residential/mobile IP. Multi-user shared hosting (<code>alice@myu.social</code>) remains supported as an explicit <em>trusted-host</em> convenience tier (with custodial <code>rootKey</code> defaults and a self-sovereign export/rotation upgrade path); because a shared host observes proxied identified traffic in plaintext, optional browser-side WebCrypto Ed25519 signing can be layered on later for shared-host privacy.</li>
         <li>External nodes verify <em>both</em> the request's device signature and that the device key's <code>rootSig</code> was validly signed by <code>rootKey</code>—preventing a compromised host or DNS hijack from silently injecting rogue keys, and letting individual keys be revoked without resetting relationships.</li>
         <li><strong>Crypto-Agility, Post-Quantum Readiness &amp; Root Key Rotation (<code>myu-rotate-v1</code>, v0.2 Roadmap):</strong> Transport confidentiality (the "harvest now, decrypt later" threat) is protected by HTTPS / TLS 1.3, which already negotiates hybrid post-quantum key exchange (<code>X25519MLKEM768</code>) by default in modern browsers and Go 1.24+. Because <code>myu</code> uses Ed25519 strictly for authentication signatures—and because every key and signature is algorithm-prefixed (<code>ed25519:...</code>)—v0 keeps compact 64-byte Ed25519 signatures for interoperability while preserving a clean upgrade path to post-quantum / hybrid signatures (e.g., <code>mldsa44:</code>, <code>mldsa65:</code>, or <code>ed25519+mldsa44:</code>). To let long-lived nodes upgrade algorithms or recover from key compromise without losing peer tiers, grants, or attestations, v0.2 adds a counter-signed <code>myu-rotate-v1</code> root-key transition record published in <code>myu.json</code> (<code>rotations[]</code>).</li>
@@ -530,7 +529,13 @@
         <strong>Matching rules are additive.</strong> A document with minimum tier <code>Friend</code>
         and circle <code>Book Club</code> is visible to friends <em>or</em> club members. For club-only
         notes, use <code>owner</code> as the minimum tier, add the circle, and check for other grants
-        or explicit readers. The prototype editor starts new documents at <code>public</code>.
+        or explicit readers. The editor starts new documents at <code>owner</code>.
+      </p>
+      <p>
+        <strong>Managing access.</strong> Owners can preview which documents and assets a peer would
+        gain, lose, or retain before changing tiers and circles. Removing a connection clears grants,
+        direct reader permissions, subscriptions, and trusted attester status. Blocking also rejects
+        signed requests from that root key. Unblocking leaves prior permissions revoked.
       </p>
       <ul>
         <li><strong>Introduction.</strong> A visitor sends a signed <code>knock</code> with a note and optional attestations. The host can accept introductions generally, require a vouch or a human attestation, or accept only invitations.</li>
@@ -799,13 +804,16 @@
         Connected peers can subscribe to path prefixes such as <code>/posts</code>. The host sends a
         signed <code>ping</code> when matching content changes. The receiving Home Node records the
         notification in Updates and can alert open browser tabs over <code>GET /owner/events</code>.
-        A client can request changes with <code>GET /docs?cursor=...</code>.
+        Owners can open a document or reply in the existing thread from Updates. When the
+        owner opens a remote item, the Home Node verifies the sender's root key and signs a fresh read.
+        It checks access before sending a path in a notification and omits paths from deletion notices.
       </p>
       <div class="callout">
-        <strong>Prototype limits.</strong> Pings and deletion lists can reveal paths a peer has never
-        been able to read. A change to a tier, circle, or grant can also change the visible documents
-        without advancing the document cursor. A complete sync design needs to account for changes
-        in each visitor's access, including when a relationship ends.
+        <strong>Visibility changes.</strong> Each cursor represents the paths and revisions visible
+        to one visitor under a particular prefix. On the next read, the server compares that snapshot
+        with the visitor's current access, including grant expiry. Only previously visible paths can
+        appear in the deletion list. The server keeps a bounded set of snapshots in memory. After
+        eviction or restart, HTTP 410 tells clients to replace the listing with a fresh one.
       </div>
 
       <h4>5.4 Steward-Assisted Scouting</h4>

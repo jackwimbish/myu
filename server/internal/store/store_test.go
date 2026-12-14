@@ -117,3 +117,108 @@ func TestStoreRevisionsACLsInvitesAndPortableArchive(t *testing.T) {
 		t.Fatalf("expected anonymous visitor denied friend asset")
 	}
 }
+
+func TestLegacyServerCertificateMigration(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := LoadOrInitConfig(dir, InitOptions{Handle: "alice.dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := cfg.RootPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DeviceKeys[0].Scopes = nil
+	myucore.SignDeviceCert(root, &cfg.DeviceKeys[0])
+	legacy := cfg.DeviceKeys[0]
+	legacy.KeyID = "old-agent"
+	myucore.SignDeviceCert(root, &legacy)
+	cfg.DeviceKeys = append(cfg.DeviceKeys, legacy)
+	if err := SaveConfig(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadOrInitConfig(dir, InitOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Manifest().DeviceKeys) != 1 {
+		t.Fatal("unscoped key published")
+	}
+	if loaded.RootKey != cfg.RootKey || !myucore.DeviceHasScope(loaded.DeviceKeys[0], myucore.ScopeOwnerAdmin) || myucore.DeviceHasScope(loaded.DeviceKeys[1], myucore.ScopeOwnerAdmin) {
+		t.Fatal("incorrect migration")
+	}
+	if err := myucore.VerifyDeviceCert(loaded.RootKey, loaded.DeviceKeys[0], time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccessPreviewAndDisconnect(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(t.TempDir(), InitOptions{Handle: "alice.dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	peer := PeerRecord{RootKey: "bob", Handle: "bob.dev", Tier: myucore.TierFriend}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(st.UpsertPeer(ctx, peer))
+	now := time.Now().UTC().Truncate(time.Second)
+	for path, acl := range map[string]myucore.ACLRule{
+		"/friends": {MinTier: myucore.TierFriend},
+		"/club":    {Circles: []string{"club"}},
+		"/thread":  {AllowRootKeys: []string{"bob", "eve"}},
+		"/grant":   {MinTier: myucore.TierOwner},
+	} {
+		_, err := st.PutDoc(ctx, path, "text/plain", nil, path, &acl)
+		must(err)
+	}
+	asset, err := st.PutAsset(ctx, "a", "text/plain", []byte("a"), myucore.ACLRule{MinTier: myucore.TierOwner, AllowRootKeys: []string{"bob"}})
+	must(err)
+	_, err = st.CreateGrant(ctx, myucore.ScopedGrant{RootKey: "bob", Path: "/grant", ExpiresAt: now.Add(time.Hour).Format(time.RFC3339)})
+	must(err)
+	must(st.UpsertSubscription(ctx, SubscriptionRecord{RootKey: "bob", Endpoint: "https://bob.dev/myu", Prefix: "/"}))
+	if !st.CanNotify(ctx, "bob", "/grant", false, now) || st.CanNotify(ctx, "bob", "/grant", false, now.Add(time.Hour)) {
+		t.Fatal("grant expiry not enforced")
+	}
+	next := peer
+	next.Tier = myucore.TierKnown
+	next.Circles = []string{"club"}
+	preview, err := st.PreviewAccess(ctx, peer, &next, now)
+	must(err)
+	if len(preview.Gained) != 1 || preview.Gained[0] != "/club" || len(preview.Lost) != 1 || preview.Lost[0] != "/friends" || len(preview.Retained) != 3 {
+		t.Fatalf("preview %+v", preview)
+	}
+	must(st.Disconnect(ctx, "bob", true))
+	if ok, err := st.IsBlocked(ctx, "bob"); err != nil || !ok {
+		t.Fatal("block missing")
+	}
+	if err := st.UpsertPeer(ctx, peer); err == nil {
+		t.Fatal("unexpected restoration")
+	}
+	must(st.Unblock(ctx, "bob"))
+	for _, key := range []string{"bob", "eve"} {
+		v := myucore.Visitor{RootKey: key, Tier: myucore.TierPublic}
+		_, ok, err := st.GetDocForVisitor(ctx, v, "/thread", 0, now)
+		must(err)
+		if ok != (key == "eve") {
+			t.Fatal("incorrect direct thread permission", key)
+		}
+		_, _, ok, err = st.GetAssetForVisitor(ctx, v, asset.ID, now)
+		must(err)
+		if ok {
+			t.Fatal("asset access retained")
+		}
+	}
+	subs, err := st.ListSubscribersForPath(ctx, "/friends")
+	must(err)
+	grants, err := st.ListGrants(ctx)
+	must(err)
+	if len(subs)+len(grants) != 0 {
+		t.Fatal("subscriptions or grants retained")
+	}
+}
