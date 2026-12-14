@@ -55,7 +55,7 @@ var publicFallbackTmpl = template.Must(template.New("public").Parse(`<!doctype h
       <span class="pill">{{.Kind}}</span>
       <span class="muted"> · Public Preview</span>
     </div>
-    <a class="open-btn" href="/app/{{if .Invite}}?visit={{.Handle}}&amp;invite={{.Invite}}{{end}}">Open myu Browser</a>
+    {{if .Browser}}<a class="open-btn" href="/app/{{if .Invite}}?visit={{.Handle}}&amp;invite={{.Invite}}{{end}}">Open myu Browser</a>{{end}}
   </header>
   <main>
     {{if .Invite}}
@@ -129,6 +129,10 @@ var publicFallbackTmpl = template.Must(template.New("public").Parse(`<!doctype h
 `))
 
 func (s *Server) handlePublicHTML(w http.ResponseWriter, r *http.Request) {
+	s.renderPublicHTML(w, r, true)
+}
+
+func (s *Server) renderPublicHTML(w http.ResponseWriter, r *http.Request, browser bool) {
 	anon := myucore.Visitor{Tier: myucore.TierPublic, Anonymous: true}
 	view, err := s.buildFilteredView(r.Context(), "/", anon, time.Now().UTC())
 	if err != nil {
@@ -140,10 +144,11 @@ func (s *Server) handlePublicHTML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self';")
 	_ = publicFallbackTmpl.Execute(w, map[string]any{
-		"Handle": cfg.Handle,
-		"Kind":   cfg.Kind,
-		"View":   view,
-		"Invite": invite,
+		"Browser": browser,
+		"Handle":  cfg.Handle,
+		"Kind":    cfg.Kind,
+		"View":    view,
+		"Invite":  invite,
 	})
 }
 

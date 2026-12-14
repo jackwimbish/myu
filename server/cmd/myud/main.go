@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 
@@ -40,6 +41,7 @@ func runServe(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	dataDir := fs.String("data", "./myu-data", "Portable node data directory")
 	addr := fs.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	ownerSocket := fs.String("owner-socket", "", "Serve owner routes only on this Unix socket and disable the browser")
 	handle := fs.String("handle", "localhost:8080", "Node handle (domain or user@host)")
 	displayName := fs.String("display-name", "", "Public display name")
 	endpoint := fs.String("endpoint", "", "Explicit /myu endpoint URL (defaults from handle)")
@@ -61,8 +63,6 @@ func runServe(args []string) {
 
 	resolver := myucore.NewManifestResolver(myucore.SSRFConfig{AllowLoopback: *localHTTP}, myucore.DefaultManifestTTL)
 	srv := httpapi.NewServer(st, resolver)
-	srv.WebUI = webui.NewHandler(srv)
-
 	var adapter steward.ModelAdapter
 	if *llmBaseURL != "" && *llmModel != "" {
 		adapter = &steward.OpenAICompatAdapter{
@@ -75,10 +75,27 @@ func runServe(args []string) {
 	agent.OnEvent = srv.PublishEvent
 	srv.Steward = agent
 
+	var handler http.Handler = srv
+	if *ownerSocket == "" {
+		srv.WebUI = webui.NewHandler(srv)
+	} else {
+		listener, err := net.Listen("unix", *ownerSocket)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := os.Chmod(*ownerSocket, 0660); err != nil {
+			log.Fatal(err)
+		}
+		go func() { log.Fatal(http.Serve(listener, srv)) }()
+		handler = srv.PeerHandler()
+	}
+
 	cfg := st.Config()
 	log.Printf("myud listening on http://%s (handle=%s, rootKey=%s...)", *addr, cfg.Handle, cfg.RootKey[:22])
-	log.Printf("owner bearer token: %s", cfg.OwnerToken)
-	if err := http.ListenAndServe(*addr, srv); err != nil {
+	if *localHTTP {
+		log.Printf("owner bearer token: %s", cfg.OwnerToken)
+	}
+	if err := http.ListenAndServe(*addr, handler); err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 }

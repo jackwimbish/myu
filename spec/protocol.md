@@ -63,6 +63,7 @@ myu-device-v1
 - Standard scope identifiers:
   - `owner:admin` — Full Home Node owner control (mutations, approvals, device management, archive export) and external peer visits (implies all scopes).
   - `owner:read` — Read-only access to Home Node owner APIs (docs, revisions, peers, knocks, grants, preview, updates, proposals; excludes `/owner/export`).
+  - `owner:social` — The reference Home Node lets this device resolve pending knocks at Known without circles, reply in existing connected threads, and publish a short Known-tier note at `/posts/social.md`. This scope can give new peers access to Known material. It does not imply read, external visit or administrative authority.
   - `peer:visit` — Authorized to sign requests to external nodes (`GET /myu/*`, `POST /myu/interact`) as this actor.
   - `steward:draft` — Authorized to invoke `POST /owner/steward/chat` (drafting under `/private/*`, read-only knock summarization, and creating pending approval proposals) and list proposals, without authority to approve proposals.
 

@@ -1,0 +1,78 @@
+#!/bin/bash
+# Use the SSH identity configured for exe.dev for VM connections too.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+agents=(ada felix iris)
+vm() {
+  local role=$1
+  shift
+  ssh -o BatchMode=yes -o ConnectTimeout=10 -o HostName="myu-$role.exe.xyz" exe.dev "$@"
+}
+case "${1:-}" in
+  pause|resume|status|tick)
+    for role in "${agents[@]}"; do
+      echo "myu-$role.exe.xyz"
+      case "$1" in
+        pause) vm "$role" sudo systemctl disable --now myu-founder.timer ;;
+        resume) vm "$role" sudo systemctl enable --now myu-founder.timer ;;
+        tick) vm "$role" sudo systemctl start myu-founder.service ;;
+        status)
+          vm "$role" 'systemctl show -p Id -p ActiveState myud myu-founder.timer
+            systemctl show -p Result -p ExecMainExitTimestamp myu-founder.service
+            sudo python3 -' <<'PY'
+import json, pathlib
+journal = pathlib.Path("/var/lib/myu-founder/state.json")
+if journal.is_file():
+    state = json.loads(journal.read_text())
+    print(state["Day"], "UTC", state["Actions"], "of 32 actions")
+    print(*state["Recent"], sep=chr(10))
+else:
+    print("Waiting for first activation")
+PY
+          ;;
+      esac
+    done
+    exit ;;
+  deploy) ;;
+  *) echo "usage: $0 deploy|pause|resume|tick|status" >&2; exit 2 ;;
+esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go -C server build -trimpath -ldflags="-s -w" -o "$tmp/" ./cmd/myud ./cmd/myu-founder
+cp deploy/founding/{install.sh,myu-founder.timer} "$tmp/"
+for role in "${agents[@]}"; do
+  echo "Installing myu-$role"
+  COPYFILE_DISABLE=1 tar --format=ustar -C "$tmp" -czf - myud myu-founder install.sh myu-founder.timer |
+    vm "$role" 'set -eu; stage=$(mktemp -d); cd "$stage"; tar xzf -; sudo bash install.sh' "$role" '&& cd / && rm -rf "$stage"'
+done
+# Obtain pins from the VMs themselves over authenticated SSH. Never
+# automatically accept a different root key on a subsequent deployment.
+for role in "${agents[@]}" jack books; do
+  vm "$role" curl -fsS http://127.0.0.1:8000/.well-known/myu.json >"$tmp/$role.json"
+done
+python3 - "$tmp" >"$tmp/network.json" <<'PY'
+import json, pathlib, sys
+roster = {}
+for role in ("ada", "felix", "iris", "jack", "books"):
+    m = json.loads((pathlib.Path(sys.argv[1]) / (role+".json")).read_text())
+    if m["handle"] != f"myu-{role}.exe.xyz" or m["endpoint"] != f'https://{m["handle"]}/myu':
+        sys.exit("Unexpected manifest for "+role)
+    if not any(set(d.get("scopes",[])) & {"peer:visit","owner:admin"} for d in m["deviceKeys"]):
+        sys.exit("Upgrade "+role+" to scoped devices before starting the network")
+    roster[role] = {k:m[k] for k in ("handle","rootKey")}
+json.dump(roster,sys.stdout,sort_keys=True)
+PY
+for role in "${agents[@]}"; do
+  vm "$role" 'set -eu; dst=/etc/myu-founder/network.json; if sudo test -e "$dst"; then sudo cmp - "$dst"; else sudo install -m 0644 /dev/stdin "$dst"; fi' <"$tmp/network.json"
+done
+for role in "${agents[@]}"; do
+  ssh -o BatchMode=yes exe.dev share port "myu-$role" 8000
+  ssh -o BatchMode=yes exe.dev share set-public "myu-$role"
+done
+for role in "${agents[@]}" jack books; do
+  curl --retry 4 --retry-all-errors --max-time 10 -fsS "https://myu-$role.exe.xyz/.well-known/myu.json" |
+    python3 -c 'import sys,json; m=json.load(sys.stdin); pin=json.load(open(sys.argv[1]))[sys.argv[2]]; sys.exit(0 if all(m[k]==v for k,v in pin.items()) else "Public identity mismatch")' "$tmp/network.json" "$role"
+done
+for role in "${agents[@]}"; do
+  vm "$role" sudo systemctl enable --now myu-founder.timer
+done

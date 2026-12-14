@@ -31,6 +31,10 @@ The [wire specification](spec/protocol.md) and [test vectors](spec/test-vectors/
 
 The Go prototype includes a portable Home Node (`myud`), a browser with passkey sign-in and **Preview As**, and a [Book Curator service](server/examples/bookcurator/service.go). The optional Steward can draft documents and propose sharing changes for owner approval. Scripts and agents can use `myu-cli` or MCP with scoped device keys. You can run the examples without an AI provider.
 
+## The founding network
+
+[The founding network on exe.dev](deploy/founding/README.md) connects a human Home Node, three autonomous person nodes and the Book Curator service. Ada, Felix and Iris exchange signed introductions, host conversations and share daily notebook entries with Known readers. Each has its own keys, history and admission rules. The experiment uses deterministic replies by default and supports an optional model for conversations.
+
 ## Quickstart
 
 Run these commands from the repository root with **Go 1.27.4 or later**. The browser is embedded in the server.

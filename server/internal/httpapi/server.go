@@ -71,6 +71,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+// PeerHandler restricts a headless node's Internet listener to discovery,
+// peer interactions and the public landing page.
+func (s *Server) PeerHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { s.renderPublicHTML(w, r, false) })
+	for _, pattern := range []string{"GET /open", "/.well-known/", "/myu/"} {
+		mux.Handle(pattern, s)
+	}
+	return mux
+}
+
 func (s *Server) registerRoutes() {
 	// Lightweight Public HTML fallback & zero-JS "Open in my Home Node" redirect handoff.
 	s.mux.HandleFunc("GET /{$}", s.handlePublicHTML)
@@ -145,6 +156,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /owner/invites", s.requireOwnerScope(s.handleOwnerCreateInvite, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("GET /owner/knocks", s.requireOwnerScope(s.handleOwnerListKnocks, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("POST /owner/knocks/{id}", s.requireOwnerScope(s.handleOwnerResolveKnock, myucore.ScopeOwnerAdmin))
+	s.mux.HandleFunc("POST /owner/social/knocks/{id}", s.requireOwnerScope(s.handleSocialKnock, myucore.ScopeOwnerSocial))
+	s.mux.HandleFunc("POST /owner/social/reply", s.requireOwnerScope(s.handleSocialReply, myucore.ScopeOwnerSocial))
+	s.mux.HandleFunc("POST /owner/social/note", s.requireOwnerScope(s.handleSocialNote, myucore.ScopeOwnerSocial))
 	s.mux.HandleFunc("GET /owner/view", s.requireOwnerScope(s.handleOwnerGetView, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("PUT /owner/view", s.requireOwnerScope(s.handleOwnerPutView, myucore.ScopeOwnerAdmin))
 	s.mux.HandleFunc("GET /owner/preview", s.requireOwnerScope(s.handleOwnerPreviewAs, myucore.ScopeOwnerRead))

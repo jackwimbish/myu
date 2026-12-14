@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -303,20 +304,26 @@ func (s *Server) handleOwnerResolveKnock(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "decision must be 'approved' or 'ignored'")
 		return
 	}
-	k, err := s.Store.ResolveKnock(r.Context(), id, req.Decision, req.Tier, req.Circles)
+	s.resolveKnock(w, r, id, req.Decision, req.Tier, req.Circles)
+}
+
+func (s *Server) resolveKnock(w http.ResponseWriter, r *http.Request, id, decision string, tier myucore.Tier, circles []string) {
+	k, err := s.Store.ResolveKnock(r.Context(), id, decision, tier, circles)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "knock not found")
 		return
 	}
-	if req.Decision == "approved" && k.Endpoint != "" {
+	if decision == "approved" && k.Endpoint != "" {
 		go func() {
-			_ = s.SendSignedInteract(r.Context(), k.Endpoint, myucore.InteractRequest{
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = s.SendSignedInteract(ctx, k.Endpoint, myucore.InteractRequest{
 				Type:   "ping",
 				Reason: "trust_changed",
 			})
 		}()
 	}
-	s.PublishEvent("peer_changed", fmt.Sprintf("Knock from %s %s", k.Handle, req.Decision), k.Handle, k.ID)
+	s.PublishEvent("peer_changed", fmt.Sprintf("Knock from %s %s", k.Handle, decision), k.Handle, k.ID)
 	writeJSON(w, http.StatusOK, k)
 }
 

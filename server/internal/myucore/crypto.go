@@ -218,7 +218,7 @@ func ValidateScopes(scopes []string) ([]string, error) {
 	}
 	for _, s := range norm {
 		switch s {
-		case ScopeOwnerAdmin, ScopeOwnerRead, ScopePeerVisit, ScopeStewardDraft:
+		case ScopeOwnerAdmin, ScopeOwnerRead, ScopeOwnerSocial, ScopePeerVisit, ScopeStewardDraft:
 		default:
 			return nil, fmt.Errorf("unknown device scope %q", s)
 		}

@@ -70,14 +70,14 @@ func TierRank(t Tier) (int, bool) {
 // A person node may self-attest claim="human" (issuerRootKey == subjectRootKey) and collect
 // third-party attestations from peers or dedicated attester service nodes.
 type Attestation struct {
-	Claim          string `json:"claim"`                    // e.g. "human" | "agent"
-	SubjectRootKey string `json:"subjectRootKey"`           // ed25519:...
-	IssuerRootKey  string `json:"issuerRootKey"`            // ed25519:...
-	IssuerHandle   string `json:"issuerHandle,omitempty"`   // display/hint handle of issuer
-	Method         string `json:"method,omitempty"`         // e.g. "self" | "in-person" | "peer-vouch" | "attester-service"
-	IssuedAt       string `json:"issuedAt"`                 // RFC 3339
-	ExpiresAt      string `json:"expiresAt,omitempty"`      // optional RFC 3339
-	Sig            string `json:"sig"`                      // ed25519:... signature by issuerRootKey
+	Claim          string `json:"claim"`                  // e.g. "human" | "agent"
+	SubjectRootKey string `json:"subjectRootKey"`         // ed25519:...
+	IssuerRootKey  string `json:"issuerRootKey"`          // ed25519:...
+	IssuerHandle   string `json:"issuerHandle,omitempty"` // display/hint handle of issuer
+	Method         string `json:"method,omitempty"`       // e.g. "self" | "in-person" | "peer-vouch" | "attester-service"
+	IssuedAt       string `json:"issuedAt"`               // RFC 3339
+	ExpiresAt      string `json:"expiresAt,omitempty"`    // optional RFC 3339
+	Sig            string `json:"sig"`                    // ed25519:... signature by issuerRootKey
 }
 
 // Manifest is published at /.well-known/myu.json or /.well-known/myu/<user>.json.
@@ -98,6 +98,7 @@ type Manifest struct {
 const (
 	ScopeOwnerAdmin   = "owner:admin"
 	ScopeOwnerRead    = "owner:read"
+	ScopeOwnerSocial  = "owner:social"
 	ScopePeerVisit    = "peer:visit"
 	ScopeStewardDraft = "steward:draft"
 )
