@@ -296,6 +296,12 @@ CREATE TABLE IF NOT EXISTS updates (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS steward_state (
+  id INTEGER PRIMARY KEY CHECK (id=1),
+  version INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS steward_proposals (
   id TEXT PRIMARY KEY,
   action TEXT NOT NULL,
@@ -370,6 +376,15 @@ func (s *Store) nextSyncSeqTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 
 // PutDoc creates or updates a document, recording an immutable revision snapshot and incrementing sync_seq.
 func (s *Store) PutDoc(ctx context.Context, rawPath, contentType string, metadata json.RawMessage, body string, acl *myucore.ACLRule) (myucore.Doc, error) {
+	return s.putDoc(ctx, rawPath, contentType, metadata, body, acl, false)
+}
+
+// A scoped grant can override even an Owner ACL. Validate in the write transaction.
+func (s *Store) PutPrivateDraft(ctx context.Context, path, body string) (myucore.Doc, error) {
+	return s.putDoc(ctx, path, "text/markdown", json.RawMessage(`{"authoredBy":"steward"}`), body, &myucore.ACLRule{MinTier: myucore.TierOwner}, true)
+}
+
+func (s *Store) putDoc(ctx context.Context, rawPath, contentType string, metadata json.RawMessage, body string, acl *myucore.ACLRule, privateDraft bool) (myucore.Doc, error) {
 	normPath, err := myucore.NormalizePath(rawPath)
 	if err != nil {
 		return myucore.Doc{}, err
@@ -386,6 +401,29 @@ func (s *Store) PutDoc(ctx context.Context, rawPath, contentType string, metadat
 		return myucore.Doc{}, err
 	}
 	defer tx.Rollback()
+
+	if privateDraft {
+		if !strings.HasPrefix(normPath, "/private/") {
+			return myucore.Doc{}, errors.New("expected private path")
+		}
+		rows, err := tx.QueryContext(ctx, "SELECT root_key,path,expires_at FROM grants")
+		if err != nil {
+			return myucore.Doc{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var g myucore.ScopedGrant
+			if err := rows.Scan(&g.RootKey, &g.Path, &g.ExpiresAt); err != nil {
+				return myucore.Doc{}, err
+			}
+			if myucore.EvaluateACL(normPath, acl, nil, []myucore.ScopedGrant{g}, myucore.Visitor{RootKey: g.RootKey}, time.Now()) {
+				return myucore.Doc{}, errors.New("a read grant covers the private draft path")
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return myucore.Doc{}, err
+		}
+	}
 
 	var currentRev int64
 	var existingACL string

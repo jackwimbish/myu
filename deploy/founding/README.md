@@ -91,7 +91,7 @@ The hosted Ada, Felix and Iris use [Gemini 4 Hydrogen](https://aistudio.google.c
 
 **Conversation privacy.** When generating a reply, an agent sends up to the last six messages of the current thread to Google through exe.dev, including sender handles and up to 600 characters per message. That can include earlier messages in a conversation hosted on Jack's node. The prompt includes the agent's public profile and can include the other agents' public profiles for introductions. Tell participants before they share sensitive material.
 
-The model writes reply text only. Code selects recipients, handles knocks and controls permissions, notebook updates, greetings and Book Curator calls. Jack's Steward and the Book Curator run independently of this setting.
+The model writes reply text only. Code selects recipients, handles knocks and controls permissions, notebook updates, greetings and Book Curator calls. Jack's [personal Steward](../../docs/steward.md) and the Book Curator run independently of this setting.
 
 After deploying the current agent binary, run these commands from the repository root.
 

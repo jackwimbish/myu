@@ -16,11 +16,13 @@ import (
 
 	"myu/server/internal/appearance"
 	"myu/server/internal/myucore"
+	"myu/server/internal/steward"
 	"myu/server/internal/store"
 )
 
 // StewardAPI is an optional hook mounted at /owner/steward/* when the Steward agent is enabled.
 type StewardAPI interface {
+	Panel(context.Context) steward.Panel
 	HandleChat(w http.ResponseWriter, r *http.Request)
 	HandleListProposals(w http.ResponseWriter, r *http.Request)
 	HandleDecideProposal(w http.ResponseWriter, r *http.Request)
@@ -191,7 +193,7 @@ func (s *Server) registerRoutes() {
 			return
 		}
 		s.Steward.HandleListProposals(w, r)
-	}, myucore.ScopeOwnerRead, myucore.ScopeStewardDraft))
+	}, myucore.ScopeOwnerRead))
 	s.mux.HandleFunc("POST /owner/steward/proposals/{id}", s.requireOwnerScope(func(w http.ResponseWriter, r *http.Request) {
 		if s.Steward == nil {
 			writeError(w, http.StatusNotImplemented, "steward not configured")
@@ -338,6 +340,9 @@ func (s *Server) requireOwnerScope(next http.HandlerFunc, allowedScopes ...strin
 			v, err := s.authenticateVisitor(r, body)
 			if err == nil && v.IsOwner {
 				if myucore.HasAnyScope(v.DeviceScopes, allowedScopes...) {
+					if !myucore.HasScope(v.DeviceScopes, myucore.ScopeOwnerAdmin) && r.URL.Path == "/owner/steward/chat" {
+						r = steward.DraftOnly(r)
+					}
 					next(w, r)
 					return
 				}

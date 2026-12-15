@@ -158,8 +158,19 @@
   window.myuToggleSteward = function () {
     if (!steward) return;
     if (steward.open) steward.close();
-    else steward.showModal();
+    else {
+      steward.showModal();
+      window.htmx.trigger(document.body, "myu:steward");
+      document.getElementById("steward-prompt")?.focus();
+    }
   };
+  steward?.addEventListener("htmx:beforeRequest", event => {
+    if (event.detail.requestConfig.path !== "/app/steward/chat") return;
+    for (const input of steward.querySelectorAll("textarea, input[type=text], #steward-document")) input.readOnly = true;
+  });
+  steward?.addEventListener("htmx:afterRequest", () => {
+    for (const input of steward.querySelectorAll("textarea, input[type=text], #steward-document")) input.readOnly = false;
+  });
   steward?.addEventListener("click", event => {
     if (event.target === steward && event.clientX < steward.getBoundingClientRect().left) steward.close();
   });
@@ -210,7 +221,7 @@
   document.getElementById("toast-action")?.addEventListener("click", event => {
     const toast = event.currentTarget.parentElement;
     toast.classList.remove("visible");
-    if (toast.dataset.target === "steward") steward.showModal();
+    if (toast.dataset.target === "steward") window.myuToggleSteward();
     else if (toast.dataset.target) window.location.assign(toast.dataset.target);
   });
 
@@ -232,6 +243,19 @@
   }
   document.addEventListener("htmx:afterSwap", event => {
     updateDisplay();
+    if (event.detail.target.id === "steward-panel") {
+      const panel = event.detail.target;
+      if (event.detail.xhr.getResponseHeader("X-Steward-Sent")) {
+        document.getElementById("steward-prompt").value = "";
+        document.getElementById("steward-document").value = "";
+      }
+      const proposals = panel.querySelector("#steward-proposals");
+      const badge = document.getElementById("proposal-count");
+      const count = proposals?.querySelectorAll(".proposal").length || 0;
+      if (badge) { badge.textContent = count; badge.hidden = !count; }
+      panel.scrollTop = panel.scrollHeight;
+      if (count) proposals.scrollIntoView({block: "nearest"});
+    }
     if (event.detail.target.id === "main-viewport") {
       const thread = document.querySelector(".thread");
       if (thread) thread.lastElementChild?.scrollIntoView({block: "center"});

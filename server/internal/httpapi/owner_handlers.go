@@ -313,6 +313,12 @@ func (s *Server) resolveKnock(w http.ResponseWriter, r *http.Request, id, decisi
 		writeError(w, http.StatusNotFound, "knock not found")
 		return
 	}
+	s.NotifyKnockDecision(k)
+	writeJSON(w, http.StatusOK, k)
+}
+
+func (s *Server) NotifyKnockDecision(k store.KnockRecord) {
+	decision := k.Status
 	if decision == "approved" && k.Endpoint != "" {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -324,7 +330,6 @@ func (s *Server) resolveKnock(w http.ResponseWriter, r *http.Request, id, decisi
 		}()
 	}
 	s.PublishEvent("peer_changed", fmt.Sprintf("Knock from %s %s", k.Handle, decision), k.Handle, k.ID)
-	writeJSON(w, http.StatusOK, k)
 }
 
 func (s *Server) handleOwnerGetView(w http.ResponseWriter, r *http.Request) {

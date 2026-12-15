@@ -526,6 +526,17 @@ func TestEndToEndMultiNodeProtocol(t *testing.T) {
 			t.Fatalf("enroll agent-drafter status %d", enr1.StatusCode)
 		}
 
+		// A delegated draft key cannot read or erase personal Steward memory or spend its budget.
+		for _, body := range []string{`{"prompt":"read my history"}`, `{"intent":"summarize_knocks"}`, `{"intent":"clear_history"}`} {
+			r, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/steward/chat", strings.NewReader(body))
+			_ = myucore.SignHTTPRequest(r, "bob.dev", "agent-drafter", draftPriv, []byte(body), time.Now().UTC(), "")
+			res, err := client.Do(r)
+			if err != nil || res.StatusCode != http.StatusForbidden {
+				t.Fatal("draft-only device accessed the personal Steward", err)
+			}
+			res.Body.Close()
+		}
+
 		// agent-drafter CAN propose a publish via Steward chat.
 		propBytes := []byte(`{"intent":"propose_publish","args":{"path":"/posts/agent-note.md","body":"Drafted by agent","minTier":"public"}}`)
 		reqProp, _ := http.NewRequest(http.MethodPost, "https://bob.dev/owner/steward/chat", bytes.NewReader(propBytes))

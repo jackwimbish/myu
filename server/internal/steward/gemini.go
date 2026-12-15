@@ -28,6 +28,10 @@ func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt s
 }
 
 func (a *GeminiAdapter) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
+	return a.generate(ctx, systemPrompt, userPrompt, nil)
+}
+
+func (a *GeminiAdapter) generate(ctx context.Context, systemPrompt, userPrompt string, schema map[string]any) (string, Usage, error) {
 	var usage Usage
 	if !geminiModelID.MatchString(a.Model) {
 		return "", usage, errors.New("invalid Gemini model ID")
@@ -35,13 +39,18 @@ func (a *GeminiAdapter) CompleteWithUsage(ctx context.Context, systemPrompt, use
 	content := func(text string) map[string]any {
 		return map[string]any{"parts": []map[string]string{{"text": text}}}
 	}
+	config := map[string]any{
+		"thinkingConfig":  map[string]string{"thinkingLevel": "LOW"},
+		"maxOutputTokens": ReplyTokenLimit,
+	}
+	if schema != nil {
+		config["responseMimeType"] = "application/json"
+		config["responseJsonSchema"] = schema
+	}
 	payload, err := json.Marshal(map[string]any{
 		"systemInstruction": content(systemPrompt),
 		"contents":          []any{content(userPrompt)},
-		"generationConfig": map[string]any{
-			"thinkingConfig":  map[string]string{"thinkingLevel": "LOW"},
-			"maxOutputTokens": ReplyTokenLimit,
-		},
+		"generationConfig":  config,
 	})
 	if err != nil {
 		return "", usage, err

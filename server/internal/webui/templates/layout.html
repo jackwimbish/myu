@@ -28,7 +28,7 @@
         <a {{if eq .ActiveTab "my-node"}}aria-current="page"{{end}} href="/app/my-node">{{template "i" "house"}}My Node</a>
       </nav>
       <div class="account-actions">
-        <button class="btn steward-trigger" onclick="myuToggleSteward()" aria-haspopup="dialog" aria-controls="steward">{{template "i" "spark"}}Steward{{if .PendingProposals}} <span class="count">{{len .PendingProposals}}</span>{{end}}</button>
+        <button class="btn steward-trigger" onclick="myuToggleSteward()" aria-haspopup="dialog" aria-controls="steward">{{template "i" "spark"}}Steward<span class="count" id="proposal-count" {{if not .PendingProposals}}hidden{{end}}>{{len .PendingProposals}}</span></button>
         <details class="account">
           <summary aria-label="Account and settings" title="{{.HomeHandle}}">
             <span class="owner-avatar">{{initial .HomeName}}<span id="sse-status-badge" title="Connecting"></span></span>{{template "i" "down"}}

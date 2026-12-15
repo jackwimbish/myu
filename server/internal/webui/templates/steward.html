@@ -1,96 +1,69 @@
 {{define "steward_drawer"}}
-<div class="steward-header">
-  <div>
-    <strong>Personal Steward</strong>
-    <div class="muted">Your approval is required before sharing.</div>
-  </div>
-  <button type="button" class="btn btn-sm" onclick="myuToggleSteward()">Close</button>
+<header class="steward-header">
+  <h3>{{template "i" "spark"}} Personal Steward</h3>
+  <button type="button" class="icon-btn" onclick="myuToggleSteward()" aria-label="Close Steward">{{template "i" "close"}}</button>
+</header>
+<div id="steward-panel" class="steward-body" hx-history="false"
+  hx-get="/app/steward/panel" hx-trigger="myu:steward from:body" hx-sync="this:drop" aria-live="polite">
+  <small>Loading your Steward…</small>
 </div>
-
-<div class="steward-body">
-  <div class="row">
-    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
-      <input type="hidden" name="intent" value="summarize_knocks" />
-      <button type="submit" class="btn btn-sm">Summarize knocks</button>
-    </form>
-    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
-      <input type="hidden" name="intent" value="draft_private" />
-      <button type="submit" class="btn btn-sm">Save private draft</button>
-    </form>
-    <form hx-post="/app/steward/chat" hx-target="#steward-log" hx-swap="beforeend" style="margin: 0;">
-      <input type="hidden" name="intent" value="propose_publish" />
-      <button type="submit" class="btn btn-sm">Propose public post</button>
-    </form>
+<form class="steward-footer" id="steward-compose" hx-post="/app/steward/chat" hx-target="#steward-panel"
+  hx-sync="#steward-panel:drop" hx-disabled-elt="#steward-compose button" autocomplete="off">
+  <div class="between">
+    <label class="muted"><input type="checkbox" name="context" checked> Include node context</label>
+    <button type="button" class="steward-link" hx-post="/app/steward/chat" hx-vals='{"intent":"summarize_knocks"}'>Review knocks</button>
   </div>
-
-  <!-- Pending 1-Click Approval Cards (auto-refreshes via SSE myu:proposals) -->
-  <div
-    id="steward-proposals"
-    hx-get="/app/steward/proposals"
-    hx-trigger="myu:proposals from:body"
-    hx-swap="innerHTML"
-  >
-    {{template "steward_proposals" .PendingProposals}}
+  <details class="steward-details">
+    <summary>What’s shared &amp; attach a document</summary>
+    <small>Chat sends your message and up to six recent exchanges to the model. Node context adds connection handles, access tiers, document paths and recent activity. Reviews include pending knock notes. Other conversations stay private.</small>
+    <label for="steward-document">Include the first 2,400 characters of a document</label>
+    <input class="input" name="document" id="steward-document" placeholder="/private/notes.md">
+  </details>
+  <textarea class="textarea" id="steward-prompt" name="prompt" aria-label="Ask your Steward"
+    data-1p-ignore="true" data-lpignore="true" rows="3" placeholder="Ask a question or describe a draft…" required></textarea>
+  <div class="row steward-controls">
+    <button type="button" class="btn btn-sm" hx-post="/app/steward/chat" hx-vals='{"intent":"draft_private"}' title="Save the entered text as a private document">Save draft</button>
+    <button type="button" class="btn btn-sm" hx-post="/app/steward/chat" hx-vals='{"intent":"propose_publish"}' title="Review the entered text as a public post">Propose post</button>
+    <button class="btn btn-primary btn-sm" type="submit">Send</button>
   </div>
-
-  <div id="steward-log" style="display: grid; gap: 8px;">
-    <div class="muted" style="font-size: 12px;">
-      Draft a post, review introductions or ask about your node.
-    </div>
-  </div>
-</div>
-
-<form
-  class="steward-footer"
-  hx-post="/app/steward/chat"
-  hx-target="#steward-log"
-  hx-swap="beforeend"
-  hx-on::after-request="this.reset()"
-  autocomplete="off"
->
-  <textarea
-    class="textarea"
-    name="prompt" aria-label="Ask your Steward"
-    style="min-height: 64px;"
-    autocomplete="off"
-    data-1p-ignore="true"
-    data-lpignore="true"
-    data-bwignore="true"
-    placeholder="Ask your Steward..."
-  ></textarea>
-  <button type="submit" class="btn btn-primary btn-sm">Send to Steward</button>
+  <small class="steward-wait" role="status">Working…</small>
 </form>
 {{end}}
 
-{{define "steward_proposals"}}
-  {{if .}}
-    <div style="display: grid; gap: 10px;">
-      <div class="rail-group-title" style="padding: 0;">Waiting for approval ({{len .}})</div>
-      {{range .}}
-        <div class="card" style="border-color: var(--amber); margin-bottom: 0;">
-          <div class="badge badge-amber" style="margin-bottom: 6px;">{{.Action}}</div>
-          <div style="font-weight: 600; font-size: 13px;">{{.Summary}}</div>
-          <div class="diff-box">{{.Diff}}</div>
-          <div class="row">
-            <button
-              type="button"
-              class="btn btn-sm btn-primary"
-              hx-post="/app/steward/proposals/decide"
-              hx-vals='{"id": "{{.ID}}", "decision": "approved"}'
-              hx-target="#steward-proposals"
-              hx-swap="innerHTML"
-            >Approve &amp; Apply</button>
-            <button
-              type="button"
-              class="btn btn-sm btn-danger"
-              hx-post="/app/steward/proposals/decide"
-              hx-vals='{"id": "{{.ID}}", "decision": "rejected"}'
-              hx-target="#steward-proposals"
-              hx-swap="innerHTML"
-            >Reject</button>
-          </div>
-        </div>
-      {{end}}
-    </div>
+{{define "steward_panel"}}
+<div class="between"><strong>{{.Panel.Model}}</strong>
+  {{if .Panel.History}}<button class="steward-link" hx-post="/app/steward/chat" hx-target="#steward-panel" hx-vals='{"intent":"clear_history"}'
+    hx-confirm="Clear recent Steward conversation on this node? Documents and proposals will remain.">Clear chat</button>{{end}}
+</div>
+<small>{{.Panel.Usage}}</small>
+<div id="steward-log">
+  {{range .Panel.History}}
+    <div class="steward-question">{{.Prompt}}</div>
+    <div class="steward-answer">{{.Reply}}</div>
+  {{else}}
+    <h2>How can I help?</h2>
+    <p>Ask who’s connected, review introductions, or draft a post. Sharing and access changes need your approval.</p>
+    <small>Your last six exchanges are saved on this node.</small>
   {{end}}
+</div>
+{{if .Notice}}<p role="status" class="notice">{{.Notice}}</p>{{end}}
+{{if .Error}}<p role="alert" class="notice">{{.Error}}</p>{{end}}
+<div id="steward-proposals" hx-get="/app/steward/proposals" hx-trigger="myu:proposals from:body" hx-target="this">
+  {{template "steward_proposals" .Pending}}
+</div>
+{{end}}
+
+{{define "steward_proposals"}}
+{{if .}}<div class="rail-group-title">Waiting for approval</div>{{end}}
+{{range .}}
+  <div class="card proposal">
+    <strong>{{.Summary}}</strong>
+    <div class="diff-box">{{.Diff}}</div>
+    <form class="row" hx-post="/app/steward/proposals/decide" hx-target="#steward-panel" hx-disabled-elt="find button">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <button class="btn btn-primary btn-sm" name="decision" value="approved">Approve &amp; apply</button>
+      <button class="btn btn-sm" name="decision" value="rejected">Reject</button>
+    </form>
+  </div>
+{{end}}
 {{end}}

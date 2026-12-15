@@ -46,7 +46,7 @@ func runServe(args []string) {
 	displayName := fs.String("display-name", "", "Public display name")
 	endpoint := fs.String("endpoint", "", "Explicit /myu endpoint URL (defaults from handle)")
 	localHTTP := fs.Bool("local-http", true, "Allow http://localhost handles & loopback resolution for local dev")
-	llmBaseURL := fs.String("llm-url", os.Getenv("MYU_LLM_URL"), "Optional OpenAI-compatible base URL for Steward")
+	llmBaseURL := fs.String("llm-url", os.Getenv("MYU_LLM_URL"), "Optional provider base URL for Steward")
 	llmModel := fs.String("llm-model", os.Getenv("MYU_LLM_MODEL"), "Optional LLM model name for Steward")
 	_ = fs.Parse(args)
 
@@ -65,14 +65,27 @@ func runServe(args []string) {
 	srv := httpapi.NewServer(st, resolver)
 	var adapter steward.ModelAdapter
 	if *llmBaseURL != "" && *llmModel != "" {
-		adapter = &steward.OpenAICompatAdapter{
-			BaseURL: *llmBaseURL,
-			APIKey:  os.Getenv("MYU_LLM_API_KEY"),
-			Model:   *llmModel,
+		switch os.Getenv("MYU_LLM_PROVIDER") {
+		case "gemini":
+			adapter = &steward.GeminiAdapter{BaseURL: *llmBaseURL, APIKey: os.Getenv("MYU_LLM_API_KEY"), Model: *llmModel}
+		case "", "openai":
+			adapter = &steward.OpenAICompatAdapter{
+				BaseURL: *llmBaseURL,
+				APIKey:  os.Getenv("MYU_LLM_API_KEY"),
+				Model:   *llmModel,
+			}
+		default:
+			log.Fatal("unknown MYU_LLM_PROVIDER")
 		}
 	}
 	agent := steward.NewAgent(st, adapter, srv.NotifySubscribers)
 	agent.OnEvent = srv.PublishEvent
+	agent.OnKnock = srv.NotifyKnockDecision
+	limits, err := steward.ReadLimits()
+	if err != nil {
+		log.Fatal(err)
+	}
+	agent.Limits = limits
 	srv.Steward = agent
 
 	var handler http.Handler = srv

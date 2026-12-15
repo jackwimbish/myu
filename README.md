@@ -53,7 +53,7 @@ go -C server run ./cmd/myud serve \
 - Open the [public page](http://localhost:8080/) to see what a stranger can read.
 - Open the [Home Node browser](http://localhost:8080/app/) to manage your node.
 - Sign in once using the `ownerToken` printed on startup (or found in `server/myu-data/config.json` when using the command above), then open the account menu in the top right and choose **Passkeys & Keys** to add a passkey.
-- To connect the optional Steward to a model, pass `--llm-url` / `--llm-model` (or `MYU_LLM_URL`, `MYU_LLM_MODEL`, `MYU_LLM_API_KEY`).
+- Open **Steward** to ask about your node, review introductions or prepare a post. See [Personal Steward](docs/steward.md) for Gemini setup, conversation privacy, approvals and independent spending limits.
 
 Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save revision**. Switch **Preview as** between Public and Known to see who can read it. New documents in the editor start at **owner**. Circles and explicit grants can still give others access.
 

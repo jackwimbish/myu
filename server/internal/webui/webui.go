@@ -180,6 +180,7 @@ func (u *UI) registerRoutes() {
 	u.mux.HandleFunc("POST /settings/devices/enroll", u.csrfGuard(u.requireSession(u.handleEnrollDevice)))
 	u.mux.HandleFunc("POST /settings/devices/revoke", u.csrfGuard(u.requireSession(u.handleRevokeDevice)))
 
+	u.mux.HandleFunc("GET /steward/panel", u.requireSession(func(w http.ResponseWriter, r *http.Request, _ store.BrowserSession) { u.stewardPanel(w, r, "", "") }))
 	u.mux.HandleFunc("GET /steward/proposals", u.requireSession(u.handleStewardProposals))
 	u.mux.HandleFunc("POST /steward/chat", u.csrfGuard(u.requireSession(u.handleStewardChat)))
 	u.mux.HandleFunc("POST /steward/proposals/decide", u.csrfGuard(u.requireSession(u.handleStewardDecide)))
@@ -1298,76 +1299,99 @@ func (u *UI) handleStewardProposals(w http.ResponseWriter, r *http.Request, _ st
 	u.render(w, "steward_proposals", pending)
 }
 
-func (u *UI) handleStewardChat(w http.ResponseWriter, r *http.Request, _ store.BrowserSession) {
-	_ = r.ParseForm()
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+func (u *UI) stewardPanel(w http.ResponseWriter, r *http.Request, notice, problem string) {
 	if u.srv.Steward == nil {
-		fmt.Fprint(w, `<div class="diff-box" style="color:var(--red)">Steward is not configured on this node.</div>`)
+		http.Error(w, "Steward unavailable", 503)
 		return
 	}
-
-	prompt := strings.TrimSpace(r.FormValue("prompt"))
-	intent := strings.TrimSpace(r.FormValue("intent"))
-	payload := map[string]any{"prompt": prompt, "intent": intent}
-	switch intent {
-	case "draft_private":
-		body := prompt
-		if body == "" {
-			body = "# Scratchpad\n\nDrafted at " + time.Now().UTC().Format(time.RFC3339)
+	panel := u.srv.Steward.Panel(r.Context())
+	props, _ := u.srv.Store.ListProposals(r.Context())
+	var pending []store.StewardProposal
+	for _, p := range props {
+		if p.Status == "pending" {
+			pending = append(pending, p)
 		}
-		payload["args"] = map[string]any{"path": "/private/scratchpad.md", "body": body}
-	case "propose_publish":
-		body := prompt
-		if body == "" {
-			body = "# Steward Draft\n\nReady for public review."
-		}
-		payload["args"] = map[string]any{"path": "/posts/steward-draft.md", "body": body, "minTier": "public"}
 	}
+	u.render(w, "steward_panel", map[string]any{"Panel": panel, "Notice": notice, "Error": problem, "Pending": pending})
+}
 
+func (u *UI) handleStewardChat(w http.ResponseWriter, r *http.Request, _ store.BrowserSession) {
+	if u.srv.Steward == nil {
+		http.Error(w, "Steward unavailable", 503)
+		return
+	}
+	prompt := strings.TrimSpace(r.PostFormValue("prompt"))
+	intent := r.PostFormValue("intent")
+	payload := map[string]any{"prompt": prompt, "intent": intent, "noContext": r.PostFormValue("context") != "on", "document": strings.TrimSpace(r.PostFormValue("document"))}
+	if intent == "draft_private" || intent == "propose_publish" {
+		if prompt == "" {
+			u.stewardPanel(w, r, "", "Enter the text you want to save or publish.")
+			return
+		}
+		id, err := myucore.RandomToken(9)
+		if err != nil {
+			u.stewardPanel(w, r, "", "Could not create document ID.")
+			return
+		}
+		if intent == "draft_private" {
+			payload["args"] = map[string]string{"path": "/private/steward-" + id + ".md", "body": prompt}
+		} else {
+			payload["args"] = map[string]string{"path": "/posts/steward-" + id + ".md", "body": prompt, "minTier": "public"}
+		}
+	}
 	raw, _ := json.Marshal(payload)
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, "/owner/steward/chat", bytes.NewReader(raw))
-	req.Header.Set("Content-Type", "application/json")
+	req, _ := http.NewRequestWithContext(r.Context(), "POST", "/owner/steward/chat", bytes.NewReader(raw))
 	rec := httptest.NewRecorder()
 	u.srv.Steward.HandleChat(rec, req)
-
-	var resp map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
-	if rec.Code >= 300 {
-		errMsg, _ := resp["error"].(string)
-		if errMsg == "" {
-			errMsg = rec.Body.String()
+	var resp struct {
+		Error                         string
+		RequiresApproval, AutoApplied bool
+		Doc                           myucore.Doc
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code >= 300 {
+		if resp.Error == "" {
+			resp.Error = "The Steward could not complete the request."
 		}
-		fmt.Fprintf(w, `<div class="diff-box" style="color:var(--red)">%s</div>`, template.HTMLEscapeString(errMsg))
+		u.stewardPanel(w, r, "", resp.Error)
 		return
 	}
-
-	if prompt != "" && intent == "" {
-		fmt.Fprintf(w, `<div class="card" style="margin:0;padding:10px 12px;"><div class="muted" style="font-size:11px;text-transform:uppercase;">You</div><div>%s</div></div>`, template.HTMLEscapeString(prompt))
+	if intent != "clear_history" && intent != "summarize_knocks" {
+		w.Header().Set("X-Steward-Sent", "true")
 	}
-	if reply, ok := resp["reply"].(string); ok {
-		fmt.Fprintf(w, `<div class="card" style="margin:0;padding:10px 12px;"><div class="muted" style="font-size:11px;text-transform:uppercase;">Steward</div><div class="pre-body">%s</div></div>`, template.HTMLEscapeString(reply))
-	} else if reqAppr, _ := resp["requiresApproval"].(bool); reqAppr {
+	notice := ""
+	if resp.RequiresApproval {
 		w.Header().Set("HX-Trigger", "myu:proposals")
-		fmt.Fprint(w, `<div class="card" style="margin:0;padding:10px 12px;border-color:var(--amber);"><div class="muted" style="font-size:11px;text-transform:uppercase;">Steward</div><div>Created a 1-click approval card above. Review the exact diff to apply.</div></div>`)
-	} else if auto, _ := resp["autoApplied"].(bool); auto {
-		w.Header().Set("HX-Trigger", "myu:docs")
-		fmt.Fprint(w, `<div class="card" style="margin:0;padding:10px 12px;"><div class="muted" style="font-size:11px;text-transform:uppercase;">Steward</div><div>Draft saved under <code>/private/</code> (versioned &amp; reversible).</div></div>`)
 	}
+	if resp.AutoApplied {
+		w.Header().Set("HX-Trigger", "myu:docs")
+		if resp.Doc.Path != "" {
+			notice = "Saved privately at " + resp.Doc.Path
+		}
+	}
+	u.stewardPanel(w, r, notice, "")
 }
 
 func (u *UI) handleStewardDecide(w http.ResponseWriter, r *http.Request, _ store.BrowserSession) {
-	_ = r.ParseForm()
-	id := strings.TrimSpace(r.FormValue("id"))
-	decision := strings.TrimSpace(r.FormValue("decision"))
-	if u.srv.Steward != nil && id != "" {
-		raw, _ := json.Marshal(map[string]string{"decision": decision})
-		req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, "/owner/steward/proposals/"+id, bytes.NewReader(raw))
-		req.SetPathValue("id", id)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		u.srv.Steward.HandleDecideProposal(rec, req)
+	id := strings.TrimSpace(r.PostFormValue("id"))
+	decision := r.PostFormValue("decision")
+	if u.srv.Steward == nil || id == "" {
+		http.Error(w, "Missing proposal", 400)
+		return
 	}
-	u.handleStewardProposals(w, r, store.BrowserSession{})
+	raw, _ := json.Marshal(map[string]string{"decision": decision})
+	req, _ := http.NewRequestWithContext(r.Context(), "POST", "/owner/steward/proposals/", bytes.NewReader(raw))
+	req.SetPathValue("id", id)
+	rec := httptest.NewRecorder()
+	u.srv.Steward.HandleDecideProposal(rec, req)
+	if rec.Code >= 300 {
+		u.stewardPanel(w, r, "", "Could not apply that decision. Review the current proposals and node settings.")
+		return
+	}
+	notice := "Proposal rejected."
+	if decision == "approved" {
+		notice = "Approved and applied."
+	}
+	u.stewardPanel(w, r, notice, "")
 }
 
 // --- Sandbox CSP & External Origin Helpers ---

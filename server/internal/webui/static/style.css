@@ -120,7 +120,7 @@ label :is(input,textarea) { font-weight: 400; }
 
 /* Drawer and prompts */
 body:has(dialog[open],.modal-backdrop) { overflow: hidden; }
-.steward-drawer { position: fixed; inset: 0 0 0 auto; border: 0; border-left: 1px solid var(--border); padding: 0; margin: 0; max-height: none; height: 100dvh; width: min(430px,100%); max-width: 100%; background: var(--bg); color: var(--text); }
+.steward-drawer { position: fixed; inset: 0 0 0 auto; border: 0; border-left: 1px solid var(--border); padding: 0; margin: 0; max-height: none; height: 100dvh; width: min(480px,100%); max-width: 100%; background: var(--bg); color: var(--text); }
 .steward-drawer[open] { display: flex; flex-direction: column; }
 .steward-header,.steward-footer { background: var(--surface); padding: 20px; }
 .steward-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
@@ -230,4 +230,29 @@ input[type=checkbox] { accent-color: var(--action); }
   .knock :is(.select,.btn) { padding: 8px 10px; }
   .contact details { margin-left: 47px; }
   .contact details[open] { margin-left: 0; }
+}
+
+/* Personal Steward */
+.steward-header { padding-block: 14px; }
+.steward-header h3 { display:flex; align-items:center; gap:9px; }
+.steward-header .icon { color:var(--action); }
+.steward-body { min-height:0; gap:8px; }
+.steward-body > * { flex-shrink:0; }
+.steward-link { color:var(--accent); font-weight:600; font-size:13px; }
+#steward-log { display:grid; gap:14px; margin:16px 0; line-height:1.55; }
+.steward-question, .steward-answer { white-space:pre-wrap; min-width:0; }
+.steward-question { background:var(--accent-soft); padding:11px 15px; border-radius:16px 16px 3px 16px; justify-self:end; max-width:91%; }
+.steward-answer { margin-bottom:12px; }
+.steward-footer { padding:14px 18px max(16px,env(safe-area-inset-bottom)); max-height:58dvh; overflow:auto; }
+.steward-footer .textarea { min-height:72px; resize:vertical; }
+.steward-details { font-size:13px; color:var(--muted); }
+.steward-details small,.steward-details label { display:block; margin-block:9px 5px; }
+.steward-controls button:last-child { margin-left:auto; padding-inline:22px; }
+.steward-wait { display:none; }
+.steward-footer.htmx-request .steward-wait,.steward-footer:has(.htmx-request) .steward-wait { display:block; }
+.proposal { padding:15px; margin-top:10px; border-color:var(--amber); }
+@media(max-width:380px) {
+  .steward-footer { padding:12px; }
+  .steward-controls { gap:5px; }
+  .steward-controls .btn { padding-inline:8px; }
 }
