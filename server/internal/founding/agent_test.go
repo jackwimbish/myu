@@ -2,7 +2,10 @@ package founding
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,13 +13,28 @@ import (
 )
 
 type testModel struct {
+	system string
 	prompt string
 	err    error
 }
 
-func (m *testModel) Complete(_ context.Context, _, prompt string) (string, error) {
+func (m *testModel) Complete(_ context.Context, system, prompt string) (string, error) {
+	m.system = system
 	m.prompt = prompt
 	return "A short reply.", m.err
+}
+
+func TestModelIntroductionUsesPublicProfiles(t *testing.T) {
+	model := &testModel{}
+	a := Agent{Role: "iris", Model: model, Network: Roster{
+		"iris": {Handle: "iris.dev"}, "ada": {Handle: "ada.dev"}, "felix": {Handle: "felix.dev", RootKey: "excluded-key"},
+		"jack": {Handle: "jack.dev"},
+	}}
+	thread := httpapi.ThreadDoc{Messages: []httpapi.ThreadMessage{{Sender: "jack.dev", Text: "Who should I meet for a walk?"}}}
+	a.answer(t.Context(), thread)
+	if !strings.Contains(model.system, "felix.dev") || !strings.Contains(model.system, Profiles["felix"].Bio) || strings.Contains(model.system, "excluded-key") || strings.Contains(model.system, "jack.dev") {
+		t.Fatal("expected only public agent profiles")
+	}
 }
 
 func TestOptionalModelContextAndFallback(t *testing.T) {
@@ -36,5 +54,35 @@ func TestOptionalModelContextAndFallback(t *testing.T) {
 	model.err = errors.New("offline")
 	if reply := agent.answer(t.Context(), thread); !strings.Contains(reply, "tides") {
 		t.Fatal(reply)
+	}
+}
+
+func TestJournalDurabilityAndIdleWake(t *testing.T) {
+	a := Agent{StatePath: filepath.Join(t.TempDir(), "state.json")}
+	a.state = State{Day: "2026-12-14", Actions: 9, LastEvent: 10}
+	if err := a.save(nil); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(a.StatePath)
+	if err != nil || before.Mode().Perm() != 0600 {
+		t.Fatal("expected private journal")
+	}
+	raw, err := os.ReadFile(a.StatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.save(raw); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(a.StatePath); err != nil || !os.SameFile(before, after) {
+		t.Fatal("idle activation rewrote journal")
+	}
+	a.state.LastEvent++
+	if err := a.save(raw); err != nil {
+		t.Fatal(err)
+	}
+	var got State
+	if next, err := os.ReadFile(a.StatePath); err != nil || json.Unmarshal(next, &got) != nil || got.LastEvent != 11 || got.Actions != 9 {
+		t.Fatal("lost journal update")
 	}
 }

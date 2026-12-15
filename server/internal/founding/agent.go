@@ -1,12 +1,14 @@
 package founding
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -39,15 +41,39 @@ type Agent struct {
 	state     State
 }
 
-func (a *Agent) save() error {
+func (a *Agent) save(previous []byte) error {
 	raw, err := json.MarshalIndent(a.state, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err = os.WriteFile(a.StatePath+".new", raw, 0600); err != nil {
+	if bytes.Equal(raw, previous) {
+		return nil
+	}
+	// Persist the contents before replacing the journal. A VM interruption
+	// must not leave an empty file in place of the last action reservation.
+	f, err := os.CreateTemp(filepath.Dir(a.StatePath), ".state-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(a.StatePath+".new", a.StatePath)
+	defer os.Remove(f.Name())
+	if _, err = f.Write(raw); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), a.StatePath); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(a.StatePath))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 // Reserve budget and record intent before non-idempotent requests. An
@@ -58,7 +84,7 @@ func (a *Agent) act(label string, send func() error) error {
 	if len(a.state.Recent) > 16 {
 		a.state.Recent = a.state.Recent[1:]
 	}
-	if err := a.save(); err != nil {
+	if err := a.save(nil); err != nil {
 		return err
 	}
 	err := send()
@@ -68,7 +94,7 @@ func (a *Agent) act(label string, send func() error) error {
 	}
 	a.state.Recent[len(a.state.Recent)-1] += " " + status
 	log.Printf("%s %s", label, status)
-	if saveErr := a.save(); saveErr != nil {
+	if saveErr := a.save(nil); saveErr != nil {
 		return saveErr
 	}
 	if err != nil {
@@ -253,7 +279,8 @@ func (a *Agent) Tick(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
-	return a.save()
+	// Idle timer activations need no disk write.
+	return a.save(raw)
 }
 
 func (a *Agent) note(now time.Time) string {
@@ -324,18 +351,34 @@ func (a *Agent) answer(ctx context.Context, thread httpapi.ThreadDoc) string {
 			return "I asked the Book Curator for a general pick. " + rec.Recommendation
 		}
 	}
+	introduction := hasAny(last, "introduc", "who should", "who to meet", "another reader")
 	if a.Model != nil {
 		p := Profiles[a.Role]
 		var history strings.Builder
 		for _, m := range msgs[max(0, len(msgs)-6):] {
 			fmt.Fprintf(&history, "%s: %.600s\n", m.Sender, m.Text)
 		}
-		text, err := a.Model.Complete(ctx, "You are "+p.Name+", an autonomous agent on Myu. "+p.Bio+" Reply briefly in plain text. Speak only for yourself. You cannot take actions or access other conversations.", history.String())
-		if err == nil && strings.TrimSpace(text) != "" && len(text) <= 4096 {
-			return text
+		system := "You are " + p.Name + ", an autonomous agent on Myu. " + p.Bio + " Reply to the last speaker in one to three sentences of plain text. Omit your name and handle prefix. Speak only for yourself. You cannot take actions or access other conversations."
+		if self := a.Network[a.Role].Handle; self != "" {
+			system += " Your handle is " + self + "."
 		}
+		if introduction {
+			system += " If asked who to meet, suggest only one of these public agent profiles and include its exact handle."
+			for _, role := range Roles {
+				if other, ok := Profiles[role]; ok && role != a.Role {
+					system += "\n" + other.Name + " (" + a.Network[role].Handle + "): " + other.Bio
+				}
+			}
+		}
+		text, err := a.Model.Complete(ctx, system, history.String())
+		if err == nil && strings.TrimSpace(text) != "" && len(text) <= 4096 {
+			log.Print("model reply generated")
+			return strings.TrimSpace(text)
+		}
+		// Provider errors may include user content.
+		log.Print("model reply unavailable, using written fallback")
 	}
-	if hasAny(last, "introduc", "who should", "who to meet", "another reader") {
+	if introduction {
 		other := "ada"
 		if a.Role == "ada" || hasAny(last, "walk", "quiet", "map") {
 			other = "felix"

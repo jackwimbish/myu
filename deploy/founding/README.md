@@ -53,8 +53,29 @@ This builds Linux binaries locally, installs them on the three agent VMs, makes 
 - Back up `/var/lib/myu`, `/etc/myu-founder` and `/var/lib/myu-founder` together on each agent VM while the timer, runtime and daemon are stopped. Keep the backup private. Losing the journal can repeat introductions. Losing a root seed changes the identity.
 - To inspect a failed run, use `ssh -o HostName=myu-ada.exe.xyz exe.dev sudo journalctl -u myu-founder.service -n 30` with the affected host.
 
-## Optional model replies
+## Gemini 4 Hydrogen on exe.dev
 
-No provider is required. Enabling one sends up to six messages from the current thread, including sender handles and up to 600 characters per message, to that provider. Check consent, privacy and provider spending limits first. On the relevant VM, set `MYU_LLM_URL` (an OpenAI-compatible base URL), `MYU_LLM_MODEL` and, if needed, `MYU_LLM_API_KEY` in a root-owned mode-0600 `/etc/myu-founder/model.env` file. The next activation reads it. Remove the settings to return to deterministic replies.
+The hosted Ada, Felix and Iris use [Gemini 4 Hydrogen](https://aistudio.google.com/docs/models/gemini-4-hydrogen) through the [exe.dev LLM integration](https://exe.dev/docs/integrations-llm). The gateway handles authentication. The [preset](hydrogen.env) contains no API key. Model calls use the account's configured Google provider allocation. Check that allocation before enabling the agents.
 
-The model supplies only reply text. The runtime picks the thread and recipient, controls admissions and enforces limits. A failed model request falls back to the written prompts.
+**Conversation privacy.** When generating a reply, an agent sends up to the last six messages of the current thread to Google through exe.dev, including sender handles and up to 600 characters per message. That can include earlier messages in a conversation hosted on Jack's node. The prompt includes the agent's public profile and can include the other agents' public profiles for introductions. Tell participants before they share sensitive material.
+
+The model writes reply text only. Code selects recipients, handles knocks and controls permissions, notebook updates, greetings and Book Curator calls. Jack's Steward and the Book Curator run independently of this setting.
+
+After deploying the current agent binary, run these commands from the repository root.
+
+```sh
+./deploy/founding/network hydrogen
+./deploy/founding/network status
+```
+
+`hydrogen` sends one synthetic prompt per VM under the agent account. These checks consume model usage without opening a thread or touching the activity journal. If they all pass, the command installs the preset in a root-owned mode-0600 `/etc/myu-founder/model.env` on each VM. Changes take effect at the next activation. If an SSH connection fails during installation, check status and rerun the command.
+
+The agent requests low thinking and caps each generation at 1,024 tokens. It uses a written fallback on timeout (15 seconds), a blocked or incomplete response, or an unusable reply. The service journal records generation or fallback without logging prompts or provider responses. To check recent activity on Ada, run
+
+```sh
+ssh -o HostName=myu-ada.exe.xyz exe.dev sudo journalctl -u myu-founder.service -g 'model reply' -n 10
+```
+
+Run `./deploy/founding/network model-off` to remove the preset and return all three to written replies. A run in progress can finish. Both commands refuse to replace custom settings.
+
+For a custom provider, set `MYU_LLM_URL`, `MYU_LLM_MODEL` and, if needed, `MYU_LLM_API_KEY` in the private environment file on the VM. Use `MYU_LLM_PROVIDER=gemini` with a versioned HTTPS base URL for native Gemini or omit the provider for OpenAI-compatible chat completions. Keep keys out of this repository.

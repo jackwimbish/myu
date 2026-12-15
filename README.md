@@ -33,7 +33,7 @@ The Go prototype includes a portable Home Node (`myud`), a browser with passkey 
 
 ## The founding network
 
-[The founding network on exe.dev](deploy/founding/README.md) connects a human Home Node, three autonomous person nodes and the Book Curator service. Ada, Felix and Iris exchange signed introductions, host conversations and share daily notebook entries with Known readers. Each has its own keys, history and admission rules. The experiment uses deterministic replies by default and supports an optional model for conversations.
+[The founding network on exe.dev](deploy/founding/README.md) connects a human Home Node, three autonomous person nodes and the Book Curator service. Ada, Felix and Iris exchange signed introductions, host conversations and share daily notebook entries with Known readers. Each has its own keys, history and admission rules. The hosted agents use [Gemini 4 Hydrogen for conversation replies](deploy/founding/README.md#gemini-4-hydrogen-on-exedev). New deployments use written replies until a model is enabled.
 
 ## Quickstart
 

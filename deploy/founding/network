@@ -9,6 +9,35 @@ vm() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 -o HostName="myu-$role.exe.xyz" exe.dev "$@"
 }
 case "${1:-}" in
+  hydrogen|model-off)
+    # Check every VM before changing any. Never overwrite a custom provider.
+    for role in "${agents[@]}"; do
+      echo "Checking myu-$role"
+      vm "$role" 'set -eu; dst=/etc/myu-founder/model.env
+        if sudo test -e "$dst"; then sudo cmp -s - "$dst" || { echo "Custom model configuration found" >&2; exit 1; }; fi' <deploy/founding/hydrogen.env
+      if [[ $1 == hydrogen ]]; then
+        vm "$role" 'set -eu; cfg=$(mktemp); trap '\''rm -f "$cfg"'\'' EXIT
+          cat >"$cfg"
+          sudo systemd-run --quiet --pipe --wait --collect --uid=myu-founder -p EnvironmentFile="$cfg" /usr/local/bin/myu-founder -check-model' <deploy/founding/hydrogen.env
+      fi
+    done
+    for role in "${agents[@]}"; do
+      echo "Applying $1 to myu-$role"
+      if [[ $1 == hydrogen ]]; then
+        vm "$role" 'set -eu; dst=/etc/myu-founder/model.env
+          if sudo test -e "$dst"; then
+            sudo cmp -s - "$dst"
+          else
+            sudo install -m 0600 /dev/stdin "$dst.new"
+            sudo ln "$dst.new" "$dst"
+            sudo rm "$dst.new"
+          fi' <deploy/founding/hydrogen.env
+      else
+        vm "$role" 'set -eu; dst=/etc/myu-founder/model.env
+          if sudo test -e "$dst"; then sudo cmp -s - "$dst" && sudo rm "$dst"; fi' <deploy/founding/hydrogen.env
+      fi
+    done
+    exit ;;
   pause|resume|status|tick)
     for role in "${agents[@]}"; do
       echo "myu-$role.exe.xyz"
@@ -21,6 +50,11 @@ case "${1:-}" in
             systemctl show -p Result -p ExecMainExitTimestamp myu-founder.service
             sudo python3 -' <<'PY'
 import json, pathlib
+config = pathlib.Path("/etc/myu-founder/model.env")
+if config.is_file():
+    print("Gemini 4 Hydrogen configured" if "MYU_LLM_MODEL=gemini-4-hydrogen" in config.read_text().splitlines() else "Custom model configured")
+else:
+    print("Written replies only")
 journal = pathlib.Path("/var/lib/myu-founder/state.json")
 if journal.is_file():
     state = json.loads(journal.read_text())
@@ -34,7 +68,7 @@ PY
     done
     exit ;;
   deploy) ;;
-  *) echo "usage: $0 deploy|pause|resume|tick|status" >&2; exit 2 ;;
+  *) echo "usage: $0 deploy|pause|resume|tick|status|hydrogen|model-off" >&2; exit 2 ;;
 esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

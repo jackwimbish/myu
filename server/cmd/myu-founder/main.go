@@ -4,10 +4,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"myu/server/internal/agentclient"
@@ -18,6 +20,7 @@ import (
 func main() {
 	role := flag.String("role", "", "ada, felix or iris")
 	initNode := flag.Bool("init", false, "provision a fresh node offline")
+	checkModel := flag.Bool("check-model", false, "test one synthetic model reply without opening a node")
 	data := flag.String("data", "/var/lib/myu", "Home Node directory (provisioning only)")
 	identity := flag.String("identity", "/etc/myu-founder/identity.json", "scoped device identity")
 	network := flag.String("network", "/etc/myu-founder/network.json", "pinned public roster")
@@ -26,6 +29,27 @@ func main() {
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	if *checkModel {
+		model, err := configuredModel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if model == nil {
+			log.Fatal("no model configured")
+		}
+		reply, err := model.Complete(ctx, "Reply briefly in plain text.", "Name one thing you might see on a walk by a lake.")
+		if err != nil {
+			if _, ok := model.(*steward.GeminiAdapter); ok {
+				log.Fatal(err)
+			}
+			log.Fatal("model request failed")
+		}
+		if strings.TrimSpace(reply) == "" || len(reply) > 4096 {
+			log.Fatal("model returned an unusable reply")
+		}
+		log.Print("model check passed")
+		return
+	}
 	if *initNode {
 		if err := founding.Provision(ctx, *role, *handle, *data, *identity); err != nil {
 			log.Fatal(err)
@@ -48,16 +72,35 @@ func main() {
 	if err = json.Unmarshal(raw, &a.Network); err != nil {
 		log.Fatal(err)
 	}
-	if base, model := os.Getenv("MYU_LLM_URL"), os.Getenv("MYU_LLM_MODEL"); base != "" && model != "" {
-		a.Model = &steward.OpenAICompatAdapter{
-			BaseURL: base, Model: model, APIKey: os.Getenv("MYU_LLM_API_KEY"),
+	if a.Model, err = configuredModel(); err != nil {
+		log.Fatal(err)
+	}
+	if err = a.Tick(ctx, time.Now()); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func configuredModel() (steward.ModelAdapter, error) {
+	base, model := os.Getenv("MYU_LLM_URL"), os.Getenv("MYU_LLM_MODEL")
+	provider, key := os.Getenv("MYU_LLM_PROVIDER"), os.Getenv("MYU_LLM_API_KEY")
+	if base == "" && model == "" && provider == "" {
+		return nil, nil
+	}
+	if base == "" || model == "" {
+		return nil, errors.New("model configuration requires MYU_LLM_URL and MYU_LLM_MODEL")
+	}
+	switch provider {
+	case "gemini":
+		return &steward.GeminiAdapter{BaseURL: base, Model: model, APIKey: key}, nil
+	case "", "openai":
+		return &steward.OpenAICompatAdapter{
+			BaseURL: base, Model: model, APIKey: key,
 			Client: &http.Client{
 				Timeout:       15 * time.Second,
 				CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 			},
-		}
-	}
-	if err = a.Tick(ctx, time.Now()); err != nil {
-		log.Fatal(err)
+		}, nil
+	default:
+		return nil, errors.New("unknown MYU_LLM_PROVIDER")
 	}
 }
