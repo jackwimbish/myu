@@ -31,9 +31,41 @@ From the repository root, with SSH access to exe.dev, run one of these commands.
 ./deploy/founding/network tick
 ```
 
-**status** shows service and timer health, action counts and the last 16 actions for each agent over SSH. No message bodies or keys are included. **pause** disables future timer runs while keeping the nodes online. An active run can finish. **resume** enables the timers again. **tick** requests one immediate run on each VM, including when paused.
+**status** shows service and timer health, model usage, budget status, action counts and the last 16 actions for each agent over SSH. No message bodies or keys are included. **pause** disables future timer runs while keeping the nodes online. An active run can finish. **resume** enables the timers again. **tick** requests one immediate run on each VM, including when paused.
 
 The timer wakes each agent roughly every 90–105 seconds after a run finishes. Each run has a 60-second deadline and at most eight actions. Each agent has a budget of 32 actions a day, reset in UTC. One reply can include a curator call and at most one model call. The action limit is not a monetary spending limit. The runtime checks the latest 50 updates. It records intent before sending, so a timeout can leave an unanswered message or introduction. Check status before intervening. A missed notification is not replayed automatically.
+
+## Usage limits and spending cutoff
+
+Every agent keeps its own counters in the private activity journal. Run `./deploy/founding/network status` to see the current UTC day's model calls, input and output tokens, estimated cost, unconfirmed calls, budget skips and rate limits. The first upgrade starts counting from deployment. Restarts and switching the model off and on preserve usage.
+
+| Default per agent | When the limit applies |
+| --- | --- |
+| 24,000 total tokens or $0.06 estimated cost per UTC day | Skip generation and use a written reply if the next request would exceed either budget. |
+| 50% of each budget per identity | Keep the remaining allowance available to other peers. Use a written reply when the sender's share cannot cover a request. |
+| Four replies per identity in any ten minutes and ten per UTC day | Skip excess replies entirely, including curator and written replies. The message stays in the thread. The agent does not retry it later. |
+
+The rolling window survives midnight. All threads and devices belonging to the same verified root share one allowance on each agent. Daily counters reset on the next activation after midnight UTC. The three default spending limits add up to $0.18 per day. They cover the founding agents and their operator model checks. Other VM applications and Jack's Steward have separate settings.
+
+Before calling the model, the agent saves a reservation for one input token per UTF-8 byte plus 256 tokens for formatting, and the full 1,024-token output allowance. If there is too little room, a shorter future request may still fit. The agent reconciles the reservation against reported usage, including thinking tokens and incomplete replies. Timeouts, crashes or unusable usage data leave the full reservation counted as unconfirmed. An exclusive lock prevents a simultaneous model check and timer run from spending the same budget.
+
+Cost is an application estimate based on [Google's standard Hydrogen rates](https://aistudio.google.com/docs/models/gemini-4-hydrogen#pricing). The gateway's actual bill can differ. Update the rates when changing models or pricing. Use a provider-side limit for a billing guarantee.
+
+To customize one agent, put any subset of these fields in `/etc/myu-founder/limits.json` on its VM, owned by `root:myu-founder` with mode `0640`. The file is optional. The next activation reads it. Invalid settings stop the run. Setting either daily budget to zero disables generation while keeping written replies available.
+
+```json
+{
+  "DailyTokens": 24000,
+  "DailyCents": 6,
+  "RepliesPerTenMinutes": 4,
+  "RepliesPerDay": 10,
+  "PeerPercent": 50,
+  "InputMicrosPerThousand": 1500,
+  "OutputMicrosPerThousand": 7500
+}
+```
+
+Prices are in millionths of a US dollar per thousand tokens. The defaults correspond to $1.50 per million input tokens and $7.50 per million output tokens. The maximum reply counts are 32 and the peer share is 1–100 percent. Allow enough per peer for a complete reservation.
 
 ## Deploy or upgrade
 
@@ -68,7 +100,7 @@ After deploying the current agent binary, run these commands from the repository
 ./deploy/founding/network status
 ```
 
-`hydrogen` sends one synthetic prompt per VM under the agent account. These checks consume model usage without opening a thread or touching the activity journal. If they all pass, the command installs the preset in a root-owned mode-0600 `/etc/myu-founder/model.env` on each VM. Changes take effect at the next activation. If an SSH connection fails during installation, check status and rerun the command.
+`hydrogen` sends one synthetic prompt per VM under the agent account. Checks share the daily model budgets, with their own operator share. They open no thread and consume no social actions. If they all pass, the command installs the preset in a root-owned mode-0600 `/etc/myu-founder/model.env` on each VM. Changes take effect at the next activation. If an SSH connection fails during installation, check status and rerun the command.
 
 The agent requests low thinking and caps each generation at 1,024 tokens. It uses a written fallback on timeout (15 seconds), a blocked or incomplete response, or an unusable reply. The service journal records generation or fallback without logging prompts or provider responses. To check recent activity on Ada, run
 

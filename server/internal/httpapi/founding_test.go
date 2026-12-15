@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +16,16 @@ import (
 	"myu/server/internal/founding"
 	"myu/server/internal/httpapi"
 	"myu/server/internal/myucore"
+	"myu/server/internal/steward"
 	"myu/server/internal/store"
 )
+
+type founderModel struct{ calls int }
+
+func (m *founderModel) CompleteWithUsage(context.Context, string, string) (string, steward.Usage, error) {
+	m.calls++
+	return "Generated reply", steward.Usage{Input: 100, Output: 20}, nil
+}
 
 func TestFoundingNetwork(t *testing.T) {
 	ctx := t.Context()
@@ -64,7 +73,7 @@ func TestFoundingNetwork(t *testing.T) {
 		check(err)
 		agents[role] = &founding.Agent{Role: role, Network: roster, Client: c, StatePath: filepath.Join(dir, "state.json")}
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(24 * time.Hour).Add(12 * time.Hour)
 	tick := func() {
 		t.Helper()
 		for _, a := range agents {
@@ -192,6 +201,37 @@ func TestFoundingNetwork(t *testing.T) {
 	if ok {
 		t.Fatal("note leaked", doc)
 	}
+	// New threads and a fresh process still share the signed root's allowance.
+	model := &founderModel{}
+	l := founding.DefaultLimits()
+	l.RepliesPerTenMinutes = 2 // The curator reply above used one slot.
+	felix := agents["felix"]
+	felix.Model, felix.Limits = model, &l
+	send(jack, myucore.InteractRequest{Type: "message", ThreadID: "first", Text: "hello"}, 200)
+	tick()
+	if model.calls != 1 {
+		t.Fatal("expected one paid reply", model.calls)
+	}
+	agents["felix"] = &founding.Agent{Role: "felix", Network: roster, Client: felix.Client, StatePath: felix.StatePath, Model: model, Limits: &l}
+	send(jack, myucore.InteractRequest{Type: "message", ThreadID: "second", Text: "hello"}, 200)
+	tick()
+	second, err := nodes["felix"].GetDocRaw(ctx, "/threads/second.json", 0)
+	check(err)
+	check(json.Unmarshal([]byte(second.Body), &thread))
+	if model.calls != 1 || len(thread.Messages) != 1 {
+		t.Fatal("rate limit bypassed")
+	}
+	now = now.Add(11 * time.Minute)
+	l.DailyCents = 0
+	send(jack, myucore.InteractRequest{Type: "message", ThreadID: "third", Text: "Piranesi?"}, 200)
+	tick()
+	third, err := nodes["felix"].GetDocRaw(ctx, "/threads/third.json", 0)
+	check(err)
+	check(json.Unmarshal([]byte(third.Body), &thread))
+	if model.calls != 1 || len(thread.Messages) != 2 || !strings.Contains(thread.Messages[1].Text, "sea") {
+		t.Fatal("expected written fallback when spending disabled")
+	}
+	agents["felix"].Model = nil
 	now = now.Add(24 * time.Hour)
 	tick()
 	tick()

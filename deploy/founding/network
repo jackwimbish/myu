@@ -48,6 +48,7 @@ case "${1:-}" in
         status)
           vm "$role" 'systemctl show -p Id -p ActiveState myud myu-founder.timer
             systemctl show -p Result -p ExecMainExitTimestamp myu-founder.service
+            sudo -u myu-founder /usr/local/bin/myu-founder -usage || echo "Model usage unavailable" >&2
             sudo python3 -' <<'PY'
 import json, pathlib
 config = pathlib.Path("/etc/myu-founder/model.env")
@@ -59,7 +60,7 @@ journal = pathlib.Path("/var/lib/myu-founder/state.json")
 if journal.is_file():
     state = json.loads(journal.read_text())
     print(state["Day"], "UTC", state["Actions"], "of 32 actions")
-    print(*state["Recent"], sep=chr(10))
+    print(*(state["Recent"] or []), sep=chr(10))
 else:
     print("Waiting for first activation")
 PY

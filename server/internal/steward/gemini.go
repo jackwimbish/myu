@@ -23,8 +23,14 @@ type GeminiAdapter struct {
 var geminiModelID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	text, _, err := a.CompleteWithUsage(ctx, systemPrompt, userPrompt)
+	return text, err
+}
+
+func (a *GeminiAdapter) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
+	var usage Usage
 	if !geminiModelID.MatchString(a.Model) {
-		return "", errors.New("invalid Gemini model ID")
+		return "", usage, errors.New("invalid Gemini model ID")
 	}
 	content := func(text string) map[string]any {
 		return map[string]any{"parts": []map[string]string{{"text": text}}}
@@ -34,16 +40,16 @@ func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt s
 		"contents":          []any{content(userPrompt)},
 		"generationConfig": map[string]any{
 			"thinkingConfig":  map[string]string{"thinkingLevel": "LOW"},
-			"maxOutputTokens": 1024,
+			"maxOutputTokens": ReplyTokenLimit,
 		},
 	})
 	if err != nil {
-		return "", err
+		return "", usage, err
 	}
 	endpoint := strings.TrimRight(a.BaseURL, "/") + "/models/" + a.Model + ":generateContent"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil || req.URL.Scheme != "https" || req.URL.Host == "" || req.URL.User != nil || req.URL.RawQuery != "" || req.URL.Fragment != "" {
-		return "", errors.New("expected an HTTPS Gemini base URL")
+		return "", usage, errors.New("expected an HTTPS Gemini base URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if a.APIKey != "" {
@@ -56,13 +62,16 @@ func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt s
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New("Gemini request failed")
+		return "", usage, errors.New("Gemini request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Gemini HTTP %d", resp.StatusCode)
+		return "", usage, fmt.Errorf("Gemini HTTP %d", resp.StatusCode)
 	}
 	var result struct {
+		UsageMetadata struct {
+			PromptTokenCount, CandidatesTokenCount, ThoughtsTokenCount, TotalTokenCount int64
+		}
 		Candidates []struct {
 			FinishReason string
 			Content      struct {
@@ -74,10 +83,14 @@ func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt s
 		}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result); err != nil {
-		return "", errors.New("invalid Gemini response")
+		return "", usage, errors.New("invalid Gemini response")
+	}
+	u := result.UsageMetadata
+	if u.CandidatesTokenCount >= 0 && u.ThoughtsTokenCount >= 0 && u.CandidatesTokenCount <= 1<<30 && u.ThoughtsTokenCount <= 1<<30 {
+		usage = reportedUsage(u.PromptTokenCount, u.CandidatesTokenCount+u.ThoughtsTokenCount, u.TotalTokenCount)
 	}
 	if len(result.Candidates) == 0 || result.Candidates[0].FinishReason != "STOP" {
-		return "", errors.New("Gemini returned no complete reply")
+		return "", usage, errors.New("Gemini returned no complete reply")
 	}
 	var text strings.Builder
 	for _, part := range result.Candidates[0].Content.Parts {
@@ -87,7 +100,7 @@ func (a *GeminiAdapter) Complete(ctx context.Context, systemPrompt, userPrompt s
 	}
 	reply := strings.TrimSpace(text.String())
 	if reply == "" {
-		return "", errors.New("empty Gemini reply")
+		return "", usage, errors.New("empty Gemini reply")
 	}
-	return reply, nil
+	return reply, usage, nil
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -20,6 +21,8 @@ import (
 func main() {
 	role := flag.String("role", "", "ada, felix or iris")
 	initNode := flag.Bool("init", false, "provision a fresh node offline")
+	usage := flag.Bool("usage", false, "show today's aggregate model usage without contacting a provider")
+	limitsPath := flag.String("limits", "/etc/myu-founder/limits.json", "optional model and reply limits")
 	checkModel := flag.Bool("check-model", false, "test one synthetic model reply without opening a node")
 	data := flag.String("data", "/var/lib/myu", "Home Node directory (provisioning only)")
 	identity := flag.String("identity", "/etc/myu-founder/identity.json", "scoped device identity")
@@ -29,6 +32,19 @@ func main() {
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
+	limits, err := founding.LoadLimits(*limitsPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	a := founding.Agent{Role: *role, StatePath: *state, Limits: &limits}
+	if *usage {
+		summary, err := a.UsageSummary(time.Now())
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(summary)
+		return
+	}
 	if *checkModel {
 		model, err := configuredModel()
 		if err != nil {
@@ -37,7 +53,8 @@ func main() {
 		if model == nil {
 			log.Fatal("no model configured")
 		}
-		reply, err := model.Complete(ctx, "Reply briefly in plain text.", "Name one thing you might see on a walk by a lake.")
+		a.Model = model
+		reply, err := a.CheckModel(ctx, time.Now())
 		if err != nil {
 			if _, ok := model.(*steward.GeminiAdapter); ok {
 				log.Fatal(err)
@@ -64,7 +81,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := founding.Agent{Role: *role, Client: c, StatePath: *state}
+	a.Client = c
 	raw, err := os.ReadFile(*network)
 	if err != nil {
 		log.Fatal(err)
@@ -80,7 +97,7 @@ func main() {
 	}
 }
 
-func configuredModel() (steward.ModelAdapter, error) {
+func configuredModel() (steward.MeteredModel, error) {
 	base, model := os.Getenv("MYU_LLM_URL"), os.Getenv("MYU_LLM_MODEL")
 	provider, key := os.Getenv("MYU_LLM_PROVIDER"), os.Getenv("MYU_LLM_API_KEY")
 	if base == "" && model == "" && provider == "" {

@@ -28,6 +28,16 @@ type OpenAICompatAdapter struct {
 }
 
 func (a *OpenAICompatAdapter) Complete(ctx context.Context, systemPrompt, userPrompt string) (string, error) {
+	text, _, err := a.complete(ctx, systemPrompt, userPrompt, false)
+	return text, err
+}
+
+func (a *OpenAICompatAdapter) CompleteWithUsage(ctx context.Context, systemPrompt, userPrompt string) (string, Usage, error) {
+	return a.complete(ctx, systemPrompt, userPrompt, true)
+}
+
+func (a *OpenAICompatAdapter) complete(ctx context.Context, systemPrompt, userPrompt string, metered bool) (string, Usage, error) {
+	var usage Usage
 	client := a.Client
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
@@ -39,11 +49,14 @@ func (a *OpenAICompatAdapter) Complete(ctx context.Context, systemPrompt, userPr
 			{"role": "user", "content": userPrompt},
 		},
 	}
+	if metered {
+		payload["max_tokens"] = ReplyTokenLimit
+	}
 	raw, _ := json.Marshal(payload)
 	url := strings.TrimSuffix(a.BaseURL, "/") + "/chat/completions"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
-		return "", err
+		return "", usage, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if a.APIKey != "" {
@@ -51,14 +64,19 @@ func (a *OpenAICompatAdapter) Complete(ctx context.Context, systemPrompt, userPr
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", usage, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return "", fmt.Errorf("llm status %d: %s", resp.StatusCode, string(b))
+		return "", usage, fmt.Errorf("llm status %d: %s", resp.StatusCode, string(b))
 	}
 	var parsed struct {
+		Usage struct {
+			Prompt     int64 `json:"prompt_tokens"`
+			Completion int64 `json:"completion_tokens"`
+			Total      int64 `json:"total_tokens"`
+		} `json:"usage"`
 		Choices []struct {
 			Message struct {
 				Content string `json:"content"`
@@ -66,12 +84,13 @@ func (a *OpenAICompatAdapter) Complete(ctx context.Context, systemPrompt, userPr
 		} `json:"choices"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return "", err
+		return "", usage, err
 	}
+	usage = reportedUsage(parsed.Usage.Prompt, parsed.Usage.Completion, parsed.Usage.Total)
 	if len(parsed.Choices) == 0 {
-		return "", fmt.Errorf("llm returned no choices")
+		return "", usage, fmt.Errorf("llm returned no choices")
 	}
-	return parsed.Choices[0].Message.Content, nil
+	return parsed.Choices[0].Message.Content, usage, nil
 }
 
 // LocalFallbackAdapter provides deterministic offline Steward responses when no external LLM key is configured.
@@ -148,10 +167,10 @@ func (a *Agent) HandleChat(w http.ResponseWriter, r *http.Request) {
 	case "propose_publish":
 		// Widening visibility ALWAYS creates a deterministic 1-click approval card.
 		var args struct {
-			Path    string          `json:"path"`
-			Body    string          `json:"body"`
-			MinTier myucore.Tier    `json:"minTier"`
-			Circles []string        `json:"circles,omitempty"`
+			Path    string       `json:"path"`
+			Body    string       `json:"body"`
+			MinTier myucore.Tier `json:"minTier"`
+			Circles []string     `json:"circles,omitempty"`
 		}
 		if err := json.Unmarshal(req.Args, &args); err != nil {
 			writeStewardJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid publish args"})

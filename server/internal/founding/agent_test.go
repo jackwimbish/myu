@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"myu/server/internal/httpapi"
+	"myu/server/internal/steward"
 )
 
 type testModel struct {
@@ -18,15 +19,15 @@ type testModel struct {
 	err    error
 }
 
-func (m *testModel) Complete(_ context.Context, system, prompt string) (string, error) {
+func (m *testModel) CompleteWithUsage(_ context.Context, system, prompt string) (string, steward.Usage, error) {
 	m.system = system
 	m.prompt = prompt
-	return "A short reply.", m.err
+	return "A short reply.", steward.Usage{Input: 100, Output: 40}, m.err
 }
 
 func TestModelIntroductionUsesPublicProfiles(t *testing.T) {
 	model := &testModel{}
-	a := Agent{Role: "iris", Model: model, Network: Roster{
+	a := Agent{Role: "iris", Model: model, StatePath: filepath.Join(t.TempDir(), "state.json"), Network: Roster{
 		"iris": {Handle: "iris.dev"}, "ada": {Handle: "ada.dev"}, "felix": {Handle: "felix.dev", RootKey: "excluded-key"},
 		"jack": {Handle: "jack.dev"},
 	}}
@@ -39,7 +40,7 @@ func TestModelIntroductionUsesPublicProfiles(t *testing.T) {
 
 func TestOptionalModelContextAndFallback(t *testing.T) {
 	model := &testModel{}
-	agent := Agent{Role: "ada", Model: model}
+	agent := Agent{Role: "ada", Model: model, StatePath: filepath.Join(t.TempDir(), "state.json")}
 	thread := httpapi.ThreadDoc{Messages: []httpapi.ThreadMessage{{Text: "outside the window"}}}
 	for range 5 {
 		thread.Messages = append(thread.Messages, httpapi.ThreadMessage{Sender: "ada.dev", Text: strings.Repeat("x", 600) + "truncated"})

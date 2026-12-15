@@ -23,6 +23,7 @@ import (
 const dailyLimit = 32
 
 type State struct {
+	Usage            Meter
 	Day              string
 	Actions          int
 	Knocked, Greeted map[string]bool
@@ -36,7 +37,8 @@ type Agent struct {
 	Role      string
 	Network   Roster
 	Client    *agentclient.Client
-	Model     steward.ModelAdapter
+	Model     steward.MeteredModel
+	Limits    *Limits
 	StatePath string
 	state     State
 }
@@ -139,20 +141,16 @@ func (a *Agent) Tick(ctx context.Context, now time.Time) error {
 	if err := a.verify(ctx, a.Role); err != nil {
 		return err
 	}
-	a.state = State{Knocked: map[string]bool{}, Greeted: map[string]bool{}}
-	raw, err := os.ReadFile(a.StatePath)
-	if err == nil {
-		if json.Unmarshal(raw, &a.state) != nil || a.state.Knocked == nil || a.state.Greeted == nil || a.state.Actions < 0 {
-			return errors.New("invalid journal")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	lock, err := a.lockJournal()
+	if err != nil {
 		return err
 	}
-	day := now.UTC().Format(time.DateOnly)
-	if a.state.Day != day {
-		a.state.Day = day
-		a.state.Actions = 0
+	defer lock.Close()
+	raw, err := a.load(now)
+	if err != nil {
+		return err
 	}
+	day := a.state.Day
 	// Keep each wake short, even after extended downtime.
 	limit := min(a.state.Actions+8, dailyLimit)
 	if a.state.Actions >= limit {
@@ -226,7 +224,7 @@ func (a *Agent) Tick(ctx context.Context, now time.Time) error {
 			if !e.LocalThread && (role != "jack" || !a.state.Greeted[role]) {
 				continue
 			}
-			if err := a.reply(ctx, role, e); err != nil {
+			if err := a.reply(ctx, role, e, now); err != nil {
 				return err
 			}
 		}
@@ -290,7 +288,7 @@ func (a *Agent) note(now time.Time) string {
 
 var threadPath = regexp.MustCompile(`^/threads/([a-zA-Z0-9_-]{1,128})\.json$`)
 
-func (a *Agent) reply(ctx context.Context, role string, e store.UpdateEvent) error {
+func (a *Agent) reply(ctx context.Context, role string, e store.UpdateEvent, now time.Time) error {
 	match := threadPath.FindStringSubmatch(e.DocPath)
 	if match == nil {
 		return nil
@@ -315,6 +313,11 @@ func (a *Agent) reply(ctx context.Context, role string, e store.UpdateEvent) err
 	}
 	last := thread.Messages[len(thread.Messages)-1]
 	if last.RootKey != e.PeerRootKey || last.Sender != e.PeerHandle {
+		return nil
+	}
+	// Share one allowance across all threads and devices of a pinned root.
+	// Skip before reserving an action so excess traffic cannot use up the day.
+	if !a.state.Usage.allowReply(last.RootKey, now, a.limits()) {
 		return nil
 	}
 	return a.act("reply to "+role, func() error {
@@ -370,7 +373,7 @@ func (a *Agent) answer(ctx context.Context, thread httpapi.ThreadDoc) string {
 				}
 			}
 		}
-		text, err := a.Model.Complete(ctx, system, history.String())
+		text, err := a.complete(ctx, msgs[len(msgs)-1].RootKey, system, history.String())
 		if err == nil && strings.TrimSpace(text) != "" && len(text) <= 4096 {
 			log.Print("model reply generated")
 			return strings.TrimSpace(text)
