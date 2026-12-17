@@ -4,7 +4,7 @@
     {{if .Stale}}<p role="alert">Access changed since the last preview. Check the updated list before confirming.</p>{{end}}
     <h3>Review {{.Action}} · {{.Peer.Handle}}</h3>
     {{if eq .Action "edit"}}
-      <p>Tier <strong>{{.Peer.Tier}} → {{.Tier}}</strong></p>
+      <p>Their access to you <strong>{{.Peer.Tier}} → {{.Tier}}</strong></p>
       <p>Circles <strong>{{if .Peer.Circles}}{{joinStrings .Peer.Circles ", "}}{{else}}none{{end}} → {{if .Circles}}{{joinStrings .Circles ", "}}{{else}}none{{end}}</strong></p>
       <p class="muted">Known and higher can send messages. Friend and Close can also vouch for human identities. Direct grants and thread permissions stay in place.</p>
     {{else}}
@@ -34,7 +34,7 @@
   {{if .PendingKnocks}}
   <section class="card">
     <h3>Incoming knocks <span class="count">{{.PendingKnocks}}</span></h3>
-    <p class="muted">Known lets someone message you and read your Known posts. Friends can also see Friend posts and vouch for people.</p>
+    <p class="muted">Known lets someone message you and read your Known posts. Friends can also see Friend posts and vouch for people. To request access to their node, send your own knock.</p>
     {{range .Knocks}}
       {{if eq .Status "pending"}}
         <article class="knock">
@@ -64,21 +64,27 @@
     {{if not .Peers}}
       <p class="muted">Once you accept a knock, you can manage access here.</p>
     {{else}}
+      <p class="muted">You each set access independently. Choose <strong>Check</strong> to identify yourself to their node and refresh your access level. Known+ means Known or higher.</p>
       {{range .Peers}}
         <div class="contact">
-          <div class="row">
-            {{template "avatar" .Handle}} <a class="name" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
-            <span class="badge badge-green" style="margin-left: 6px;">{{.Tier}}</span>
-            {{range .Circles}}
-              <span class="badge badge-blue" style="margin-left: 4px;">{{.}}</span>
-            {{end}}
+          <div class="contact-identity">
+            {{template "avatar" .Handle}}
+            <a class="name" href="/app/?visit={{urlquery .Handle}}">{{.Handle}}</a>
           </div>
+          <div class="access-direction">
+            <span>Their access to you</span>
+            <div class="access-values">
+              <span class="badge badge-green">{{tierLabel .Tier}}</span>
+              {{range .Circles}}<span class="badge badge-blue">{{.}}</span>{{end}}
+            </div>
+          </div>
+          {{template "remote_access" (dict "Peer" . "Report" (index $.Reports .RootKey))}}
         <details class="peer-controls">
           <summary><span class="sr-only">Manage access for {{.Handle}}</span><span aria-hidden="true">Manage access</span></summary>
           <form method="post" action="/app/connections/peers/change">
             <input type="hidden" name="rootKey" value="{{.RootKey}}">
             <div class="row">
-              <label>Tier
+              <label>Their access to you
                 <select name="tier" class="select">
                   <option {{if eq .Tier "public"}}selected{{end}} value="public">Public</option>
                   <option {{if eq .Tier "known"}}selected{{end}} value="known">Known</option>
@@ -237,4 +243,19 @@
     <summary>{{.Label}} ({{len .Paths}})</summary>
     {{range .Paths}}<div class="mono">{{.}}</div>{{end}}
   </details>
+{{end}}
+
+{{define "remote_access"}}
+<form class="access-direction remote-access" method="post" action="/app/connections/peers/access"
+      hx-post="/app/connections/peers/access" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <input type="hidden" name="rootKey" value="{{.Peer.RootKey}}">
+  <span>Your access to them</span>
+  <div class="access-values">
+    <span class="badge {{if .Report.Label}}badge-blue{{else}}badge-muted{{end}}" role="status">{{if .Report.Label}}{{.Report.Label}}{{else}}Unknown{{end}}</span>
+    <button class="check-access" aria-label="Check your access to {{.Peer.Handle}}">{{template "i" "refresh"}} Check</button>
+  </div>
+  {{if .Report.Failed}}<small>Couldn’t check access</small>
+  {{else if .Report.Label}}<small>Checked {{template "time" .Report.Checked}}</small>
+  {{else if not .Report.Checked.IsZero}}<small>Node didn’t report access</small>{{end}}
+</form>
 {{end}}

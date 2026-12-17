@@ -40,6 +40,7 @@ type UI struct {
 	mux  *http.ServeMux
 
 	mu             sync.RWMutex
+	reports        map[string]accessReport        // Last signed visit to each connected root key.
 	allowedOrigins map[string]map[string][]string // sessionID -> rootKey -> origins
 }
 
@@ -57,6 +58,19 @@ func NewHandler(srv *httpapi.Server) http.Handler {
 			return m
 		},
 		"joinStrings": strings.Join,
+		"tierLabel": func(t myucore.Tier) string {
+			switch t {
+			case myucore.TierPublic:
+				return "Public"
+			case myucore.TierKnown:
+				return "Known"
+			case myucore.TierFriend:
+				return "Friend"
+			case myucore.TierClose:
+				return "Close"
+			}
+			return "Unknown"
+		},
 		"initial": func(label string) string {
 			label = strings.TrimSpace(label)
 			if label == "" {
@@ -122,6 +136,7 @@ func NewHandler(srv *httpapi.Server) http.Handler {
 		srv:            srv,
 		tmpl:           tmpl,
 		mux:            http.NewServeMux(),
+		reports:        make(map[string]accessReport),
 		allowedOrigins: make(map[string]map[string][]string),
 	}
 	u.registerRoutes()
@@ -164,6 +179,7 @@ func (u *UI) registerRoutes() {
 	u.mux.HandleFunc("POST /connections/knocks/resolve", u.csrfGuard(u.requireSession(u.handleResolveKnock)))
 	u.mux.HandleFunc("POST /connections/invites/create", u.csrfGuard(u.requireSession(u.handleCreateInvite)))
 	u.mux.HandleFunc("POST /connections/grants/revoke", u.csrfGuard(u.requireSession(u.handleRevokeGrant)))
+	u.mux.HandleFunc("POST /connections/peers/access", u.csrfGuard(u.requireSession(u.handleCheckAccess)))
 	u.mux.HandleFunc("POST /connections/peers/change", u.csrfGuard(u.requireSession(u.handlePeerChange)))
 	u.mux.HandleFunc("POST /connections/peers/attest", u.csrfGuard(u.requireSession(u.handleAttestPeer)))
 	u.mux.HandleFunc("POST /connections/attesters/add", u.csrfGuard(u.requireSession(u.handleAddAttester)))
@@ -304,6 +320,7 @@ type PageData struct {
 	View                   *myucore.ViewResponse
 	ViewCtx                ViewRenderContext
 	Identified             bool
+	VisitAccess            string
 	VisitError             string
 	NodeGrantCount         int
 	DeclaredOrigins        []string
@@ -324,6 +341,7 @@ type PageData struct {
 	Revisions      []myucore.Doc
 
 	// Connections tab
+	Reports          map[string]accessReport
 	Review           *peerReview
 	Blocked          []store.PeerRecord
 	Peers            []store.PeerRecord
@@ -528,10 +546,18 @@ func (u *UI) handleBrowse(w http.ResponseWriter, r *http.Request, sess store.Bro
 			identify = u.shouldAutoIdentify(r.Context(), rawVisit)
 		}
 
-		manifest, view, isID, err := u.srv.ProxyVisitNode(r.Context(), rawVisit, viewPath, !identify)
+		visit, err := u.srv.ProxyVisitNode(r.Context(), rawVisit, viewPath, !identify, "")
 		if err != nil {
 			data.VisitError = err.Error()
 		} else {
+			manifest, view, isID := visit.Manifest, visit.View, visit.Identified
+			if isID && manifest.RootKey != u.srv.Store.Config().RootKey {
+				report := newAccessReport(manifest.Handle, visit.Access)
+				data.VisitAccess = report.Label
+				if peer, ok, err := u.srv.Store.GetPeer(r.Context(), manifest.RootKey); err == nil && ok && peer.Handle == manifest.Handle {
+					u.saveReport(peer.RootKey, report)
+				}
+			}
 			data.Manifest = &manifest
 			for _, att := range manifest.Attestations {
 				if att.Claim == myucore.ClaimAgent && att.SubjectRootKey == manifest.RootKey && att.IssuerRootKey == manifest.RootKey && myucore.VerifyAttestation(att, time.Now()) == nil {
@@ -922,6 +948,14 @@ func (u *UI) handleDeleteDoc(w http.ResponseWriter, r *http.Request, sess store.
 
 func (u *UI) populateConnections(ctx context.Context, data *PageData) {
 	data.Peers, _ = u.srv.Store.ListPeers(ctx)
+	data.Reports = make(map[string]accessReport)
+	u.mu.RLock()
+	for _, peer := range data.Peers {
+		if report, ok := u.reports[peer.RootKey]; ok && report.Handle == peer.Handle {
+			data.Reports[peer.RootKey] = report
+		}
+	}
+	u.mu.RUnlock()
 	data.Blocked, _ = u.srv.Store.BlockedPeers(ctx)
 	data.Knocks, _ = u.srv.Store.ListKnocks(ctx)
 	data.PendingKnocks = 0

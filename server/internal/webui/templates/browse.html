@@ -18,6 +18,7 @@
       <span class="badge {{if .Identified}}badge-green{{else}}badge-muted{{end}}">
         {{if .Identified}}Identified (Signed){{else}}Anonymous{{end}}
       </span>
+      {{if .VisitAccess}}<span class="badge badge-blue">Your access · {{.VisitAccess}}</span>{{end}}
       {{if gt .NodeGrantCount 0}}
         <span class="badge badge-amber">{{.NodeGrantCount}} active grant{{if ne .NodeGrantCount 1}}s{{end}}</span>
       {{end}}
@@ -111,7 +112,7 @@
       {{range .Peers}}
         <a class="person" href="/app/?visit={{urlquery .Handle}}">
           {{template "avatar" .Handle}}
-          <div><strong>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Handle}}{{end}}</strong><small>{{if .DisplayName}}{{.Handle}} · {{end}}{{.Tier}}</small></div>
+          <div><strong>{{if .DisplayName}}{{.DisplayName}}{{else}}{{.Handle}}{{end}}</strong><small>{{if .DisplayName}}{{.Handle}} · {{end}}Their access · {{tierLabel .Tier}}</small></div>
           {{template "i" "external"}}
         </a>
       {{end}}

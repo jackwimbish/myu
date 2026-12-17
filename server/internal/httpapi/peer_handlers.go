@@ -93,6 +93,14 @@ func (s *Server) handleGetAsset(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(raw)
 }
 
+// Report only the Known threshold to the signed visitor. Finer trust
+// distinctions, circle membership and individual grants stay private.
+const (
+	accessHeader    = "X-Myu-Access"
+	accessPublic    = "public"
+	accessKnownPlus = "known+"
+)
+
 func (s *Server) handleGetView(w http.ResponseWriter, r *http.Request) {
 	visitor, err := s.authenticateVisitor(r, nil)
 	if err != nil {
@@ -104,6 +112,15 @@ func (s *Server) handleGetView(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to build view")
 		return
+	}
+	if !visitor.Anonymous {
+		w.Header().Set("Cache-Control", "private, no-store")
+		switch visitor.Tier {
+		case myucore.TierPublic:
+			w.Header().Set(accessHeader, accessPublic)
+		case myucore.TierKnown, myucore.TierFriend, myucore.TierClose:
+			w.Header().Set(accessHeader, accessKnownPlus)
+		}
 	}
 	writeJSON(w, http.StatusOK, view)
 }

@@ -57,7 +57,9 @@ go -C server run ./cmd/myud serve \
 
 Try sharing a post before connecting to another node. In **My Node**, enter `/posts/book-club.md`, set **Min Tier** to `known`, and select **Save revision**. Switch **Preview as** between Public and Known to see who can read it. New documents in the editor start at **owner**. Circles and explicit grants can still give others access.
 
-In **Connections**, expand **Manage access** for a connected peer. Preview changes to their tier or circles to see which documents and assets they gain, lose, and keep. Removing a connection also revokes direct access and subscriptions. Blocking rejects future signed requests from that identity. Anyone can still read public pages anonymously.
+In **Connections**, **Their access to you** shows the tier and circles you assigned. **Your access to them** shows what their node last reported during a signed visit. Choose **Check** to make a signed visit without leaving the page. **Known+** means Known or higher. **Public** means the base tier, which can still include separate grants. **Unknown** means you have no report, the check failed, or the node doesn't share this information. Opening Connections alone doesn't contact anyone. Reports reset when your Home Node restarts.
+
+Expand **Manage access** to preview changes to a peer's tier or circles and see which documents and assets they gain, lose, and keep. Removing a connection also revokes direct access and subscriptions. Blocking rejects future signed requests from that identity. Anyone can still read public pages anonymously.
 
 To start a conversation, visit a person who has accepted you at Known or higher and choose **Identify as Me**. Use **Updates** to open a conversation, reply, or read a shared document. Opening a remote item sends a signed request to its host.
 

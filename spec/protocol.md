@@ -161,6 +161,12 @@ For `GET /myu/docs`, an initial response contains the current visible `items` an
 - A server unable to reconstruct the baseline MUST return HTTP 410. The client must then request a full listing and replace its prior state. The reference server keeps a bounded in-memory history, so eviction and restarts can require this reset.
 - A subscription expresses interest in a path. It grants no access. Before sending a path in a notification, the sender MUST verify the recipient's identity and current read permission. The reference server omits paths from deletion pings and checks the deleted document's last ACL.
 
+### 4.2 Optional visitor access report
+
+Trust is directional. Accepting a knock on one node has no effect on the other node's permissions. A successful `GET /myu/view` or `GET /myu/view/*` from an authenticated external visitor MAY include one `X-Myu-Access` response header. The reference server reports `public` for Public and `known+` for Known, Friend or Close. This reports only the visitor's base tier group. It omits circles, individual grants and the distinction between Known, Friend and Close.
+
+Servers sending this header MUST set `Cache-Control: private, no-store` and MUST omit the header on anonymous requests. Clients should treat missing, unrecognized or ambiguous values as unknown. A report is informational and MUST NOT authorize any operation.
+
 ## 5. Peer Node Protocol CORS (Required for Web Clients)
 
 All Peer Node Protocol endpoints—manifests (`GET /.well-known/myu.json`, `GET /.well-known/myu/<user>.json`) and node endpoints (`GET /myu/view`, `GET /myu/view/*`, `GET /myu/docs`, `GET /myu/docs/*`, `GET /myu/assets/*`, `POST /myu/interact`)—MUST support cross-origin browser requests by emitting:

@@ -117,17 +117,25 @@ func (s *Server) ResolvePreviewVisitor(ctx context.Context, as string) (myucore.
 	}
 }
 
-// ProxyVisitNode resolves rawHandle and fetches GET /view from the target node.
-// When anonymous is false, signs the outbound request with this Home Node's device key.
-// When anonymous is true, strips all X-Myu-* headers (IP-private anonymous browsing).
-func (s *Server) ProxyVisitNode(ctx context.Context, rawHandle, viewPath string, anonymous bool) (myucore.Manifest, myucore.ViewResponse, bool, error) {
+type NodeVisit struct {
+	Manifest   myucore.Manifest
+	View       myucore.ViewResponse
+	Identified bool
+	Access     string // Optional, reported by the remote node. Never used for authorization.
+}
+
+// ProxyVisitNode fetches a view, optionally pinning the peer identity before signing.
+func (s *Server) ProxyVisitNode(ctx context.Context, rawHandle, viewPath string, anonymous bool, expectedRoot string) (NodeVisit, error) {
 	cfg := s.Store.Config()
 	parsed, err := myucore.ParseHandle(rawHandle, cfg.AllowLocalHTTP)
 	if err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+		return NodeVisit{}, err
 	}
 
 	if strings.EqualFold(parsed.Normalized, cfg.Handle) {
+		if expectedRoot != "" {
+			return NodeVisit{}, fmt.Errorf("expected a remote peer")
+		}
 		vp := "/" + strings.TrimPrefix(strings.TrimSpace(viewPath), "/")
 		visitor := myucore.Visitor{
 			Handle:   cfg.Handle,
@@ -142,14 +150,18 @@ func (s *Server) ProxyVisitNode(ctx context.Context, rawHandle, viewPath string,
 		}
 		view, err := s.buildFilteredView(ctx, vp, visitor, time.Now().UTC())
 		if err != nil {
-			return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+			return NodeVisit{}, err
 		}
-		return cfg.Manifest(), view, !anonymous, nil
+		return NodeVisit{Manifest: cfg.Manifest(), View: view, Identified: !anonymous}, nil
 	}
 
 	manifest, err := s.Resolver.Resolve(ctx, parsed.Normalized)
 	if err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, fmt.Errorf("resolve %s: %w", parsed.Normalized, err)
+		return NodeVisit{}, fmt.Errorf("resolve %s: %w", parsed.Normalized, err)
+	}
+
+	if expectedRoot != "" && manifest.RootKey != expectedRoot {
+		return NodeVisit{}, fmt.Errorf("peer identity changed")
 	}
 
 	cleanSub := strings.TrimPrefix(strings.TrimSpace(viewPath), "/")
@@ -160,36 +172,47 @@ func (s *Server) ProxyVisitNode(ctx context.Context, rawHandle, viewPath string,
 
 	upReq, err := http.NewRequestWithContext(ctx, http.MethodGet, viewURL, nil)
 	if err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+		return NodeVisit{}, err
 	}
 	upReq.Header.Set("Accept", "application/json")
 	if !anonymous {
 		priv, err := cfg.ServerDevicePrivateKey()
 		if err != nil {
-			return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+			return NodeVisit{}, err
 		}
 		if err := myucore.SignHTTPRequest(upReq, cfg.Handle, cfg.ServerKeyID, priv, nil, time.Now().UTC(), ""); err != nil {
-			return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+			return NodeVisit{}, err
 		}
 	}
 
-	upResp, err := s.Resolver.Client().Do(upReq)
+	client := *s.Resolver.Client()
+	if !anonymous {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	upResp, err := client.Do(upReq)
 	if err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, fmt.Errorf("GET /view failed: %w", err)
+		return NodeVisit{}, fmt.Errorf("GET /view failed: %w", err)
 	}
 	defer upResp.Body.Close()
 	rawView, err := io.ReadAll(io.LimitReader(upResp.Body, 4<<20))
 	if err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, err
+		return NodeVisit{}, err
 	}
 	if upResp.StatusCode >= 300 {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, fmt.Errorf("target GET /view (%d): %s", upResp.StatusCode, strings.TrimSpace(string(rawView)))
+		return NodeVisit{}, fmt.Errorf("target GET /view (%d): %s", upResp.StatusCode, strings.TrimSpace(string(rawView)))
 	}
 	var view myucore.ViewResponse
 	if err := json.Unmarshal(rawView, &view); err != nil {
-		return myucore.Manifest{}, myucore.ViewResponse{}, false, fmt.Errorf("decode view: %w", err)
+		return NodeVisit{}, fmt.Errorf("decode view: %w", err)
 	}
-	return manifest, view, !anonymous, nil
+	visit := NodeVisit{Manifest: manifest, View: view, Identified: !anonymous}
+	if values := upResp.Header.Values(accessHeader); !anonymous && len(values) == 1 && upResp.StatusCode == http.StatusOK {
+		switch values[0] {
+		case accessPublic, accessKnownPlus:
+			visit.Access = values[0]
+		}
+	}
+	return visit, nil
 }
 
 // ProxyInteractNode sends a POST /interact request to an external node (optionally signed and/or SSE).

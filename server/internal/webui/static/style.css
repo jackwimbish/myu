@@ -214,22 +214,38 @@ dialog::backdrop,.modal-backdrop { background: #112c3090; }
 }
 
 /* Contact settings expand in place, leaving the list easy to scan. */
-.contact { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 14px 0; gap: 8px; }
+.contact { display: grid; grid-template-columns: minmax(0, 1.5fr) 1fr 1fr auto; align-items: start; padding: 18px 0; gap: 12px 20px; overflow-wrap: anywhere; }
+.contact > * { min-width: 0; }
+.contact-identity,.access-values,.check-access { display: flex; align-items: center; gap: 10px; }
+.contact-identity { padding-top: 4px; }
+.access-direction { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+.access-values { flex-wrap: wrap; gap: 4px 8px; }
+.check-access { gap: 4px; color: var(--accent); font-weight: 580; min-height: 24px; }
+.check-access:hover { text-decoration: underline; }
+.check-access .icon { width: 14px; height: 14px; }
+.remote-access :is(small,time) { font-size: 12px; }
 .contact + .contact { border-top: 1px solid var(--border); }
 .contact .peer-controls { margin: 0; }
-.contact details[open] { flex-basis: 100%; }
+.contact details[open] { grid-column: 1 / -1; }
 .contact .avatar { width: 37px; height: 37px; }
 .contact summary { padding-block: 7px; }
 .contact .row label:last-child { flex: 1 1 200px; }
 #doc-editor-card .sharing { align-items: flex-end; }
 .doc-link { overflow-wrap: anywhere; text-align: left; }
 input[type=checkbox] { accent-color: var(--action); }
+@media(max-width:850px) {
+  .contact { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .contact-identity,.contact .peer-controls { grid-column: 1 / -1; }
+  .contact-identity { padding-top: 0; }
+}
 @media(max-width:600px) {
   #doc-editor-card .sharing { flex-direction: column; align-items: stretch; }
   .knock .row { gap: 6px; }
   .knock :is(.select,.btn) { padding: 8px 10px; }
-  .contact details { margin-left: 47px; }
-  .contact details[open] { margin-left: 0; }
+  .contact .peer-controls { margin-top: -4px; }
+}
+@media(max-width:380px) {
+  .contact { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Personal Steward */

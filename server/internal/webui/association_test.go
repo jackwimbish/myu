@@ -248,3 +248,111 @@ func TestHomeActivityAndNetwork(t *testing.T) {
 	homeSrv.Resolver.Invalidate("myu-ada.dev")
 	web.request("?visit=myu-ada.dev&identify=0", nil, 200, "Self-attested agent", "Anonymous")
 }
+
+func TestConnectionAccessDirections(t *testing.T) {
+	ctx := t.Context()
+	router := &memRouter{routes: make(map[string]http.Handler)}
+	alice, _ := newNode(t, router, "alice.dev", "Alice")
+	bob, bobServer := newNode(t, router, "bob.dev", "Bob")
+	web := signedIn(t, router, alice)
+	peer := store.PeerRecord{RootKey: bob.Config().RootKey, Handle: "bob.dev", Tier: myucore.TierFriend}
+	if err := alice.UpsertPeer(ctx, peer); err != nil {
+		t.Fatal(err)
+	}
+	const check = "connections/peers/access"
+	form := url.Values{"rootKey": {peer.RootKey}}
+	const unknown = `role="status">Unknown</span>`
+	const local = `badge-green">Friend</span>`
+	// A connection or a generic ping doesn't establish our remote tier.
+	if err := alice.RecordUpdate(ctx, store.UpdateEvent{PeerHandle: peer.Handle, PeerRootKey: peer.RootKey, Reason: "trust_changed"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	router.routes["bob.dev"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		bobServer.ServeHTTP(w, r)
+	})
+	web.request("connections", nil, 200, "Their access to you", local, "Your access to them", unknown)
+	web.request(check, url.Values{"rootKey": {"unlisted"}}, 404)
+	if calls != 0 {
+		t.Fatal("contacted a peer without an explicit check")
+	}
+	web.request(check, form, 303)
+	web.request("connections", nil, 200, local, `role="status">Public</span>`, "Checked")
+	for _, tier := range []myucore.Tier{myucore.TierKnown, myucore.TierFriend, myucore.TierClose} {
+		if err := bob.UpsertPeer(ctx, store.PeerRecord{RootKey: alice.Config().RootKey, Handle: "alice.dev", Tier: tier}); err != nil {
+			t.Fatal(err)
+		}
+		web.request("?visit=bob.dev&identify=1", nil, 200, "Your access · Known&#43;")
+	}
+	web.request("?visit=bob.dev&identify=0", nil, 200, "Anonymous")
+	web.request("connections", nil, 200, local, `role="status">Known&#43;</span>`)
+	if err := bob.UpsertPeer(ctx, store.PeerRecord{RootKey: alice.Config().RootKey, Handle: "alice.dev", Tier: myucore.TierPublic}); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest("POST", web.origin+"/app/"+check, strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.AddCookie(web.cookie)
+	fragment, err := web.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(fragment.Body)
+	fragment.Body.Close()
+	if err != nil || fragment.StatusCode != 200 || !strings.Contains(string(body), `role="status">Public</span>`) || strings.Contains(string(body), "Their access to you") {
+		t.Fatalf("unexpected access fragment %s (%v)", body, err)
+	}
+	web.request("connections", nil, 200, local, `role="status">Public</span>`)
+	res, err := web.client.Get("https://bob.dev/myu/view")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.Header.Get("X-Myu-Access") != "" {
+		t.Fatal("anonymous visit received an access report")
+	}
+
+	// Legacy, invalid and failed responses must never imply Public access.
+	for _, header := range []string{"", "owner", "unreachable"} {
+		router.routes["bob.dev"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/myu/view" {
+				bobServer.ServeHTTP(w, r)
+				return
+			}
+			if header == "unreachable" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			if header != "" {
+				w.Header().Set("X-Myu-Access", header)
+			}
+			fmt.Fprint(w, `{"mode":"blocks"}`)
+		})
+		web.request(check, form, 303)
+		web.request("connections", nil, 200, local, unknown)
+	}
+}
+
+func TestCheckAccessPinsIdentity(t *testing.T) {
+	router := &memRouter{routes: make(map[string]http.Handler)}
+	alice, _ := newNode(t, router, "alice.dev", "Alice")
+	bob, _ := newNode(t, router, "bob.dev", "Bob")
+	_, replacement := newNode(t, router, "bob.dev", "Replacement")
+	router.routes["bob.dev"] = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(myucore.HeaderActor) != "" {
+			t.Fatal("sent a signed request to a replacement identity")
+		}
+		replacement.ServeHTTP(w, r)
+	})
+	peer := store.PeerRecord{RootKey: bob.Config().RootKey, Handle: "bob.dev", Tier: myucore.TierKnown}
+	if err := alice.UpsertPeer(t.Context(), peer); err != nil {
+		t.Fatal(err)
+	}
+	web := signedIn(t, router, alice)
+	web.request("connections/peers/access", url.Values{"rootKey": {peer.RootKey}}, 303)
+	web.request("connections", nil, 200, "Unknown", "Couldn’t check access")
+}

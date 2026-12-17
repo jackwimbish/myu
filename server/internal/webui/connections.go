@@ -12,6 +12,53 @@ import (
 	"myu/server/internal/store"
 )
 
+// A report describes a past observation, independent of local permissions.
+type accessReport struct {
+	Handle  string
+	Label   string
+	Checked time.Time
+	Failed  bool
+}
+
+func newAccessReport(handle, access string) accessReport {
+	r := accessReport{Handle: handle, Checked: time.Now().UTC()}
+	switch access {
+	case "public":
+		r.Label = "Public"
+	case "known+":
+		r.Label = "Known+"
+	}
+	return r
+}
+
+func (u *UI) saveReport(root string, report accessReport) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.reports[root] = report
+}
+
+func (u *UI) handleCheckAccess(w http.ResponseWriter, r *http.Request, _ store.BrowserSession) {
+	ctx := r.Context()
+	peer, ok, err := u.srv.Store.GetPeer(ctx, r.PostFormValue("rootKey"))
+	if err != nil || !ok || peer.RootKey == u.srv.Store.Config().RootKey {
+		http.Error(w, "Connection unavailable", http.StatusNotFound)
+		return
+	}
+	if blocked, err := u.srv.Store.IsBlocked(ctx, peer.RootKey); err != nil || blocked {
+		http.Error(w, "Connection unavailable", http.StatusNotFound)
+		return
+	}
+	visit, err := u.srv.ProxyVisitNode(ctx, peer.Handle, "", false, peer.RootKey)
+	report := newAccessReport(peer.Handle, visit.Access)
+	report.Failed = err != nil
+	u.saveReport(peer.RootKey, report)
+	if !isHTMX(r) {
+		http.Redirect(w, r, "/app/connections", http.StatusSeeOther)
+		return
+	}
+	u.render(w, "remote_access", map[string]any{"Peer": peer, "Report": report})
+}
+
 type peerReview struct {
 	Peer        store.PeerRecord
 	Action      string
@@ -93,6 +140,11 @@ func (u *UI) handlePeerChange(w http.ResponseWriter, r *http.Request, sess store
 			http.Error(w, "Could not update connection", 500)
 			return
 		}
+	}
+	if action == "block" || action == "remove" {
+		u.mu.Lock()
+		delete(u.reports, root)
+		u.mu.Unlock()
 	}
 	u.srv.PublishEvent("peer_changed", fmt.Sprintf("Connection updated (%s)", action), "", "")
 	http.Redirect(w, r, "/app/connections", http.StatusSeeOther)
